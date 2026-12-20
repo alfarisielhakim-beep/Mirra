@@ -18,12 +18,8 @@ import {
   Wifi,
 } from "lucide-react";
 import { api } from "../lib/tauri";
-import { KeymapEditor } from "./KeymapEditor";
 import type {
   DeviceInfo,
-  GameInputStatus,
-  KeyBinding,
-  KeymapConfig,
   MirrorConfig,
   QualityPreset,
   TransferResult,
@@ -38,9 +34,6 @@ interface MirrorPanelProps {
   onTransferFile: (path: string) => Promise<TransferResult>;
   onSwitchToWifi: () => void;
   isSwitchingWifi: boolean;
-  gameInputStatus: GameInputStatus | null;
-  onStartMapper: (bindings: KeyBinding[]) => Promise<void>;
-  onStopMapper: () => Promise<void>;
 }
 
 const PRESETS: Record<
@@ -79,9 +72,6 @@ export function MirrorPanel({
   onTransferFile,
   onSwitchToWifi,
   isSwitchingWifi,
-  gameInputStatus,
-  onStartMapper,
-  onStopMapper,
 }: MirrorPanelProps) {
   const [isDragHover, setIsDragHover] = useState(false);
   const [transferBusy, setTransferBusy] = useState(false);
@@ -476,18 +466,6 @@ export function MirrorPanel({
           }
         />
       </div>
-
-      {/* Game Key Mapper */}
-      <KeymapEditor
-        device={device}
-        keymap={config.keymap}
-        status={gameInputStatus}
-        onChangeKeymap={(keymap: KeymapConfig) =>
-          onChangeConfig({ ...config, keymap })
-        }
-        onStartMapper={onStartMapper}
-        onStopMapper={onStopMapper}
-      />
 
       {/* File & APK Dropzone */}
       <div

@@ -3,7 +3,6 @@ import {
   FlaskConical,
   FolderOpen,
   Moon,
-  ShieldCheck,
   Sun,
   Terminal,
   Wifi,
@@ -25,9 +24,7 @@ export function SettingsPanel({
     settings.customScrcpyDir ?? ""
   );
 
-  const toggle = (
-    key: "mockMode" | "autoHandoffWifi" | "minimizeToTray" | "appCompatMode"
-  ) => {
+  const toggle = (key: "mockMode" | "autoHandoffWifi" | "minimizeToTray") => {
     onUpdateSettings({
       ...settings,
       [key]: !settings[key],
@@ -95,13 +92,6 @@ export function SettingsPanel({
           description="Keep Mirra running quietly in the background when closing the window."
           checked={settings.minimizeToTray}
           onToggle={() => toggle("minimizeToTray")}
-        />
-        <SettingRow
-          icon={<ShieldCheck className="w-4 h-4 text-amber-500" />}
-          title="App Compatibility Mode (Main Display)"
-          description="Launch DeX apps on the phone's main display instead of a virtual display to prevent video decoder errors in apps like YouTube."
-          checked={settings.appCompatMode}
-          onToggle={() => toggle("appCompatMode")}
         />
       </section>
 

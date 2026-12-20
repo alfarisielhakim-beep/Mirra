@@ -6,11 +6,10 @@ import type {
   AppSettings,
   BinaryStatus,
   DeviceInfo,
-  GameInputStatus,
-  KeyBinding,
   MirrorConfig,
   QrPairingSession,
   QrPairingStatus,
+  RecordingToggleResult,
   TransferResult,
   VirtualDisplayPreset,
 } from "../types/mirra";
@@ -44,6 +43,10 @@ export const api = {
   resizeMirrorSession: (sessionId: string, pointerX: number, pointerY: number) =>
     invoke<void>("resize_mirror_session", { sessionId, pointerX, pointerY }),
   stopAllSessions: () => invoke<void>("stop_all_sessions"),
+  captureSessionScreenshot: (sessionId: string) =>
+    invoke<string>("capture_session_screenshot", { sessionId }),
+  toggleSessionRecording: (sessionId: string) =>
+    invoke<RecordingToggleResult>("toggle_session_recording", { sessionId }),
   transferFileOrApk: (params: {
     deviceSerial: string;
     localPath: string;
@@ -67,15 +70,6 @@ export const api = {
     invoke<string>("disconnect_wireless_device", params),
   startQrPairing: () => invoke<QrPairingSession>("start_qr_pairing"),
   cancelQrPairing: () => invoke<void>("cancel_qr_pairing"),
-  startGameInput: (params: {
-    deviceSerial: string;
-    bindings: KeyBinding[];
-    isMock: boolean;
-  }) => invoke<GameInputStatus>("start_game_input", params),
-  stopGameInput: () => invoke<GameInputStatus>("stop_game_input"),
-  getGameInputStatus: () => invoke<GameInputStatus>("get_game_input_status"),
-  openKeymapOverlay: (deviceSerial: string) =>
-    invoke<void>("open_keymap_overlay", { deviceSerial }),
 };
 
 export const events = {
@@ -93,8 +87,6 @@ export const events = {
     listen<QrPairingStatus>("qr-pairing-status", (e) => cb(e.payload)),
   onSessionError: (cb: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("session-error", (e) => cb(e.payload)),
-  onGameInputStatus: (
-    cb: (status: GameInputStatus) => void
-  ): Promise<UnlistenFn> =>
-    listen<GameInputStatus>("game-input-status", (e) => cb(e.payload)),
+  onCaptureSaved: (cb: (message: string) => void): Promise<UnlistenFn> =>
+    listen<string>("capture-saved", (e) => cb(e.payload)),
 };

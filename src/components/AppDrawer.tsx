@@ -5,7 +5,6 @@ import {
   Folder,
   Globe,
   MessageCircle,
-  Monitor,
   Music,
   Pin,
   PinOff,
@@ -13,18 +12,11 @@ import {
   RefreshCw,
   Search,
   Send,
-  ShieldCheck,
-  Smartphone,
-  Tablet,
 } from "lucide-react";
 import { api } from "../lib/tauri";
-import { KeymapEditor } from "./KeymapEditor";
 import type {
   AndroidAppInfo,
   DeviceInfo,
-  GameInputStatus,
-  KeyBinding,
-  KeymapConfig,
   MirrorConfig,
   VirtualDisplayPreset,
 } from "../types/mirra";
@@ -32,20 +24,9 @@ import type {
 interface AppDrawerProps {
   device: DeviceInfo | null;
   displayPreset: VirtualDisplayPreset;
-  onChangeDisplayPreset: (preset: VirtualDisplayPreset) => void;
   pinnedApps: string[];
   onTogglePin: (packageName: string) => void;
   mirrorConfig: MirrorConfig;
-  singleDexWindow: boolean;
-  onToggleSingleDexWindow: () => void;
-  cleanDexDisplay: boolean;
-  onToggleCleanDexDisplay: () => void;
-  appCompatMode: boolean;
-  onToggleAppCompatMode: () => void;
-  gameInputStatus: GameInputStatus | null;
-  onChangeKeymap: (keymap: KeymapConfig) => void;
-  onStartMapper: (bindings: KeyBinding[]) => Promise<void>;
-  onStopMapper: () => Promise<void>;
   onError: (msg: string) => void;
 }
 
@@ -95,20 +76,9 @@ function curatedAppMark(pkg: string): {
 export function AppDrawer({
   device,
   displayPreset,
-  onChangeDisplayPreset,
   pinnedApps,
   onTogglePin,
   mirrorConfig,
-  singleDexWindow,
-  onToggleSingleDexWindow,
-  cleanDexDisplay,
-  onToggleCleanDexDisplay,
-  appCompatMode,
-  onToggleAppCompatMode,
-  gameInputStatus,
-  onChangeKeymap,
-  onStartMapper,
-  onStopMapper,
   onError,
 }: AppDrawerProps) {
   const [appsByDevice, setAppsByDevice] = useState<
@@ -223,9 +193,9 @@ export function AppDrawer({
         appInfo,
         displayPreset,
         mirrorConfig,
-        singleDexWindow,
-        cleanDexDisplay,
-        appCompatMode,
+        singleDexWindow: true,
+        cleanDexDisplay: true,
+        appCompatMode: true,
         isMock: device.transport === "mock",
       });
     } catch (e) {
@@ -267,91 +237,6 @@ export function AppDrawer({
           />
         </div>
 
-        <div
-          className="inline-flex items-center p-1 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
-          role="group"
-          aria-label="Virtual display preset"
-        >
-          {(
-            [
-              {
-                id: "phone",
-                label: "Phone",
-                icon: <Smartphone className="w-3 h-3" aria-hidden="true" />,
-              },
-              {
-                id: "tablet",
-                label: "Tablet",
-                icon: <Tablet className="w-3 h-3" aria-hidden="true" />,
-              },
-              {
-                id: "desktop",
-                label: "Desktop",
-                icon: <Monitor className="w-3 h-3" aria-hidden="true" />,
-              },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onChangeDisplayPreset(item.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
-                displayPreset === item.id
-                  ? "bg-indigo-600 text-white"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
-              }`}
-            >
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          onClick={onToggleSingleDexWindow}
-          aria-pressed={singleDexWindow}
-          title="Replace previous DeX app window instead of stacking multiple encoders"
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-medium border transition-colors cursor-pointer ${
-            singleDexWindow
-              ? "bg-indigo-600/15 border-indigo-500/40 text-indigo-600 dark:text-indigo-300"
-              : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
-          }`}
-        >
-          <AppWindow className="w-3.5 h-3.5" aria-hidden="true" />
-          Single Window
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleCleanDexDisplay}
-          aria-pressed={cleanDexDisplay}
-          title="Hide secondary launcher and stretched wallpaper on virtual display"
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-medium border transition-colors cursor-pointer ${
-            cleanDexDisplay
-              ? "bg-indigo-600/15 border-indigo-500/40 text-indigo-600 dark:text-indigo-300"
-              : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
-          }`}
-        >
-          <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
-          Clean Display
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleAppCompatMode}
-          aria-pressed={appCompatMode}
-          title="Launch apps on main display to avoid virtual display video decoder errors (e.g. YouTube)"
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-medium border transition-colors cursor-pointer ${
-            appCompatMode
-              ? "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-300"
-              : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
-          }`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-          Compat Mode
-        </button>
-
         <div className="inline-flex items-center gap-1.5">
           <button
             type="button"
@@ -383,15 +268,6 @@ export function AppDrawer({
           </button>
         </div>
       </div>
-
-      <KeymapEditor
-        device={device}
-        keymap={mirrorConfig.keymap}
-        status={gameInputStatus}
-        onChangeKeymap={onChangeKeymap}
-        onStartMapper={onStartMapper}
-        onStopMapper={onStopMapper}
-      />
 
       {loadError ? (
         <div className="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-600 dark:text-rose-400 flex items-center justify-between gap-3">

@@ -1,15 +1,21 @@
 use crate::adb::{hidden_command, hidden_command_priority};
-use crate::models::{AndroidAppInfo, AppSession, MirrorConfig, VirtualDisplayPreset};
+use crate::models::{
+    AndroidAppInfo, AppSession, MirrorConfig, RecordingToggleResult, VirtualDisplayPreset,
+};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
-use std::process::{Child, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use uuid::Uuid;
 use zip::ZipArchive;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 pub struct ManagedProcess {
     pub info: AppSession,
@@ -19,19 +25,13 @@ pub struct ManagedProcess {
     pub grip_window_label: Option<String>,
     pub scrcpy_hwnd: Option<isize>,
     pub scrcpy_pid: Option<u32>,
-    pub vd_name: Option<String>,
     pub aspect_ratio: f64,
     pub pill_w: i32,
     pub pill_h: i32,
     pub grip_h: i32,
-}
-
-#[derive(Debug, Clone)]
-pub struct SessionTarget {
-    pub device_serial: String,
-    pub vd_name: Option<String>,
-    pub scrcpy_pid: Option<u32>,
-    pub scrcpy_hwnd: Option<isize>,
+    pub last_synced_rect: Option<(i32, i32, i32, i32)>,
+    pub recording_child: Option<Child>,
+    pub recording_path: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -47,19 +47,8 @@ impl ScrcpySessionManager {
         list
     }
 
-    /// Return the most recent active non-mock session for a device (preferring DeX app windows if one is open).
-    pub fn latest_target_for_device(&self, device_serial: &str) -> Option<SessionTarget> {
-        let guard = self.inner.lock().unwrap();
-        guard
-            .values()
-            .filter(|p| !p.info.is_mock && p.info.device_serial == device_serial)
-            .max_by_key(|p| (p.vd_name.is_some(), p.info.started_at))
-            .map(|p| SessionTarget {
-                device_serial: p.info.device_serial.clone(),
-                vd_name: p.vd_name.clone(),
-                scrcpy_pid: p.scrcpy_pid,
-                scrcpy_hwnd: p.scrcpy_hwnd,
-            })
+    pub fn has_session(&self, session_id: &str) -> bool {
+        self.inner.lock().unwrap().contains_key(session_id)
     }
 
     pub fn start_mirror(
@@ -130,11 +119,13 @@ impl ScrcpySessionManager {
                     grip_window_label: None,
                     scrcpy_hwnd: None,
                     scrcpy_pid: None,
-                    vd_name: None,
                     aspect_ratio: 0.5,
-                    pill_w: 180,
+                    pill_w: 236,
                     pill_h: 28,
                     grip_h: 20,
+                    last_synced_rect: None,
+                    recording_child: None,
+                    recording_path: None,
                 },
             );
             let _ = app.emit("sessions-updated", self.list_sessions());
@@ -174,7 +165,6 @@ impl ScrcpySessionManager {
             scrcpy_path,
             &args,
             info,
-            None,
             config.borderless,
             config.always_on_top,
         )
@@ -261,11 +251,13 @@ impl ScrcpySessionManager {
                     grip_window_label: None,
                     scrcpy_hwnd: None,
                     scrcpy_pid: None,
-                    vd_name: None,
                     aspect_ratio: 0.5,
-                    pill_w: 180,
+                    pill_w: 236,
                     pill_h: 28,
                     grip_h: 20,
+                    last_synced_rect: None,
+                    recording_child: None,
+                    recording_path: None,
                 },
             );
             let _ = app.emit("sessions-updated", self.list_sessions());
@@ -317,7 +309,6 @@ impl ScrcpySessionManager {
             scrcpy_path,
             &args,
             info,
-            vd_name,
             false,
             config.always_on_top,
         )
@@ -350,7 +341,6 @@ impl ScrcpySessionManager {
         scrcpy_path: &str,
         args: &[String],
         info: AppSession,
-        vd_name: Option<String>,
         borderless: bool,
         always_on_top: bool,
     ) -> Result<AppSession, String> {
@@ -399,11 +389,13 @@ impl ScrcpySessionManager {
                 grip_window_label: None,
                 scrcpy_hwnd: None,
                 scrcpy_pid: Some(pid),
-                vd_name,
                 aspect_ratio: 0.5,
-                pill_w: 180,
+                pill_w: 236,
                 pill_h: 28,
                 grip_h: 20,
+                last_synced_rect: None,
+                recording_child: None,
+                recording_path: None,
             },
         );
         let _ = app.emit("sessions-updated", self.list_sessions());
@@ -420,13 +412,22 @@ impl ScrcpySessionManager {
                             Ok(Some(status)) => (Some(Ok(status)), None),
                             Err(e) => (Some(Err(e.to_string())), None),
                             Ok(None) => {
-                                let sync = proc.scrcpy_hwnd.map(|h| {
-                                    (
-                                        h,
-                                        proc.pill_window_label.clone(),
-                                        proc.grip_window_label.clone(),
-                                    )
-                                });
+                                let sync = if proc.pill_window_label.is_some() {
+                                    proc.scrcpy_hwnd.map(|h| {
+                                        (
+                                            h,
+                                            proc.scrcpy_pid,
+                                            proc.pill_window_label.clone(),
+                                            proc.grip_window_label.clone(),
+                                            proc.pill_w,
+                                            proc.pill_h,
+                                            proc.grip_h,
+                                            proc.last_synced_rect,
+                                        )
+                                    })
+                                } else {
+                                    None
+                                };
                                 (None, sync)
                             }
                         },
@@ -437,8 +438,45 @@ impl ScrcpySessionManager {
             };
 
             #[cfg(target_os = "windows")]
-            if let Some((hwnd, pill_opt, grip_opt)) = overlay_sync {
-                if is_window_visible_not_iconic(hwnd) {
+            if let Some((hwnd, pid_opt, pill_opt, grip_opt, pill_w, pill_h, grip_h, last_rect)) =
+                overlay_sync
+            {
+                let live_hwnd = if is_window_valid(hwnd) {
+                    hwnd
+                } else if let Some(pid) = pid_opt {
+                    let found = find_live_scrcpy_hwnd_by_pid(pid);
+                    if found != 0 {
+                        {
+                            let mut guard = manager.inner.lock().unwrap();
+                            if let Some(proc) = guard.get_mut(&session_id) {
+                                proc.scrcpy_hwnd = Some(found);
+                            }
+                        }
+                        apply_mirra_window_icon(&app_handle, found);
+                        apply_rounded_corners(found);
+                        if let Some(ref lbl) = pill_opt {
+                            if let Some(w) = app_handle.get_webview_window(lbl) {
+                                if let Ok(raw) = w.hwnd() {
+                                    set_owner_hwnd(raw.0 as isize, found);
+                                }
+                            }
+                        }
+                        if let Some(ref lbl) = grip_opt {
+                            if let Some(w) = app_handle.get_webview_window(lbl) {
+                                if let Ok(raw) = w.hwnd() {
+                                    set_owner_hwnd(raw.0 as isize, found);
+                                }
+                            }
+                        }
+                        found
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                };
+
+                if live_hwnd != 0 && is_window_visible_not_iconic(live_hwnd) {
                     if let Some(ref lbl) = pill_opt {
                         if let Some(w) = app_handle.get_webview_window(lbl) {
                             if let Ok(raw) = w.hwnd() {
@@ -453,6 +491,34 @@ impl ScrcpySessionManager {
                             }
                         }
                     }
+                    if let Some(r) = get_hwnd_rect(live_hwnd) {
+                        let w_px = (r.right - r.left).max(180);
+                        let h_px = (r.bottom - r.top).max(240);
+                        let cur = (r.left, r.top, w_px, h_px);
+                        if Some(cur) != last_rect {
+                            if let Some(ref lbl) = pill_opt {
+                                if let Some(w) = app_handle.get_webview_window(lbl) {
+                                    let _ = w.set_position(tauri::PhysicalPosition::new(
+                                        cur.0 + (cur.2 - pill_w) / 2,
+                                        (cur.1 - pill_h - 4).max(4),
+                                    ));
+                                }
+                            }
+                            if let Some(ref lbl) = grip_opt {
+                                if let Some(w) = app_handle.get_webview_window(lbl) {
+                                    let _ = w.set_position(tauri::PhysicalPosition::new(
+                                        cur.0 + cur.2 - 3,
+                                        cur.1 + cur.3 - grip_h + 3,
+                                    ));
+                                }
+                            }
+                            let mut guard = manager.inner.lock().unwrap();
+                            if let Some(proc) = guard.get_mut(&session_id) {
+                                proc.last_synced_rect = Some(cur);
+                                proc.aspect_ratio = cur.2 as f64 / cur.3 as f64;
+                            }
+                        }
+                    }
                 }
             }
             #[cfg(not(target_os = "windows"))]
@@ -463,6 +529,10 @@ impl ScrcpySessionManager {
                 if let Some(mut removed) = guard.remove(&session_id) {
                     let list: Vec<AppSession> = guard.values().map(|p| p.info.clone()).collect();
                     drop(guard);
+
+                    if let Some(rec) = removed.recording_child.take() {
+                        stop_scrcpy_recording_gracefully(rec);
+                    }
 
                     if let Some(ref pill_label) = removed.pill_window_label {
                         if let Some(win) = app_handle.get_webview_window(pill_label) {
@@ -559,9 +629,136 @@ impl ScrcpySessionManager {
         let _ = (app, session_id, pointer_x, _pointer_y);
     }
 
-    pub fn stop_session(&self, app: &AppHandle, session_id: &str) -> Result<(), String> {
+    pub fn capture_session_screenshot(
+        &self,
+        adb_path: &str,
+        session_id: &str,
+    ) -> Result<String, String> {
+        let (device_serial, is_mock) = {
+            let guard = self.inner.lock().unwrap();
+            let Some(proc) = guard.get(session_id) else {
+                return Err("Mirror session is no longer active.".to_string());
+            };
+            (proc.info.device_serial.clone(), proc.info.is_mock)
+        };
+
+        if is_mock {
+            return Ok("Demo: Screenshot captured".to_string());
+        }
+
+        let output = hidden_command(adb_path)
+            .args(["-s", &device_serial, "exec-out", "screencap", "-p"])
+            .output()
+            .map_err(|e| format!("Failed to capture screenshot: {e}"))?;
+
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "adb screencap failed.".to_string()
+            } else {
+                err
+            });
+        }
+        if !output.stdout.starts_with(b"\x89PNG") {
+            return Err("Device did not return a valid PNG screenshot.".to_string());
+        }
+
+        let dir = captures_dir()?;
+        let ts = local_timestamp_string();
+        let file_path = dir.join(format!("Mirra_{ts}.png"));
+        fs::write(&file_path, &output.stdout)
+            .map_err(|e| format!("Failed to save screenshot: {e}"))?;
+        Ok(file_path.to_string_lossy().to_string())
+    }
+
+    pub fn toggle_session_recording(
+        &self,
+        scrcpy_path: &str,
+        session_id: &str,
+    ) -> Result<RecordingToggleResult, String> {
+        let (device_serial, is_mock, active_rec) = {
+            let mut guard = self.inner.lock().unwrap();
+            let Some(proc) = guard.get_mut(session_id) else {
+                return Err("Mirror session is no longer active.".to_string());
+            };
+            let rec = proc
+                .recording_child
+                .take()
+                .map(|child| (child, proc.recording_path.take().unwrap_or_default()));
+            (proc.info.device_serial.clone(), proc.info.is_mock, rec)
+        };
+
+        if is_mock {
+            return Ok(RecordingToggleResult {
+                recording: false,
+                path: "Demo: Recording saved".to_string(),
+            });
+        }
+
+        if let Some((child, path)) = active_rec {
+            stop_scrcpy_recording_gracefully(child);
+            return Ok(RecordingToggleResult {
+                recording: false,
+                path,
+            });
+        }
+
+        let dir = captures_dir()?;
+        let ts = local_timestamp_string();
+        let file_path = dir.join(format!("Mirra_{ts}.mp4"));
+        let path_str = file_path.to_string_lossy().to_string();
+
+        let mut cmd = Command::new(scrcpy_path);
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+            cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        }
+        let child = cmd
+            .args([
+                "-s",
+                &device_serial,
+                "--no-window",
+                "--no-control",
+                "--no-audio",
+                "--max-size=1080",
+                "--max-fps=60",
+                "--video-bit-rate=8M",
+                &format!("--record={path_str}"),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to start recording: {e}"))?;
+
         let mut guard = self.inner.lock().unwrap();
-        if let Some(mut proc) = guard.remove(session_id) {
+        if let Some(proc) = guard.get_mut(session_id) {
+            proc.recording_child = Some(child);
+            proc.recording_path = Some(path_str.clone());
+        } else {
+            drop(guard);
+            stop_scrcpy_recording_gracefully(child);
+            return Err("Mirror session ended before recording started.".to_string());
+        }
+
+        Ok(RecordingToggleResult {
+            recording: true,
+            path: path_str,
+        })
+    }
+
+    pub fn stop_session(&self, app: &AppHandle, session_id: &str) -> Result<(), String> {
+        let removed = {
+            let mut guard = self.inner.lock().unwrap();
+            let proc = guard.remove(session_id);
+            let list: Vec<AppSession> = guard.values().map(|p| p.info.clone()).collect();
+            (proc, list)
+        };
+        if let Some(mut proc) = removed.0 {
+            if let Some(rec) = proc.recording_child.take() {
+                stop_scrcpy_recording_gracefully(rec);
+            }
             if let Some(ref mut child) = proc.child {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -582,15 +779,19 @@ impl ScrcpySessionManager {
                 }
             }
         }
-        let list: Vec<AppSession> = guard.values().map(|p| p.info.clone()).collect();
-        drop(guard);
-        let _ = app.emit("sessions-updated", list);
+        let _ = app.emit("sessions-updated", removed.1);
         Ok(())
     }
 
     pub fn stop_all(&self, app: Option<&AppHandle>) {
-        let mut guard = self.inner.lock().unwrap();
-        for (_, mut proc) in guard.drain() {
+        let drained: Vec<ManagedProcess> = {
+            let mut guard = self.inner.lock().unwrap();
+            guard.drain().map(|(_, p)| p).collect()
+        };
+        for mut proc in drained {
+            if let Some(rec) = proc.recording_child.take() {
+                stop_scrcpy_recording_gracefully(rec);
+            }
             if let Some(ref mut child) = proc.child {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -611,11 +812,102 @@ impl ScrcpySessionManager {
                 }
             }
         }
-        drop(guard);
         if let Some(app_handle) = app {
             let _ = app_handle.emit("sessions-updated", Vec::<AppSession>::new());
         }
     }
+}
+
+fn captures_dir() -> Result<PathBuf, String> {
+    let dir = if Path::new("D:\\").exists() {
+        PathBuf::from("D:\\Mirra Captures")
+    } else if let Ok(profile) = std::env::var("USERPROFILE") {
+        PathBuf::from(profile).join("Pictures").join("Mirra Captures")
+    } else {
+        std::env::temp_dir().join("Mirra Captures")
+    };
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create captures folder: {e}"))?;
+    Ok(dir)
+}
+
+fn local_timestamp_string() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct SystemTimeWin {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocalTime(lp_system_time: *mut SystemTimeWin);
+        }
+        let mut st = SystemTimeWin {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe {
+            GetLocalTime(&mut st);
+        }
+        format!(
+            "{:04}{:02}{:02}_{:02}{:02}{:02}",
+            st.year, st.month, st.day, st.hour, st.minute, st.second
+        )
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        secs.to_string()
+    }
+}
+
+fn stop_scrcpy_recording_gracefully(mut child: Child) {
+    #[cfg(target_os = "windows")]
+    {
+        static CONSOLE_LOCK: Mutex<()> = Mutex::new(());
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn AttachConsole(dw_process_id: u32) -> i32;
+            fn FreeConsole() -> i32;
+            fn SetConsoleCtrlHandler(handler_routine: isize, add: i32) -> i32;
+            fn GenerateConsoleCtrlEvent(dw_ctrl_event: u32, dw_process_group_id: u32) -> i32;
+        }
+        let pid = child.id();
+        {
+            let _guard = CONSOLE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            unsafe {
+                if AttachConsole(pid) != 0 {
+                    let _ = SetConsoleCtrlHandler(0, 1);
+                    let _ = GenerateConsoleCtrlEvent(0, 0);
+                    let _ = FreeConsole();
+                    let _ = SetConsoleCtrlHandler(0, 0);
+                }
+            }
+        }
+        for _ in 0..40 {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn url_encode(s: &str) -> String {
@@ -908,6 +1200,40 @@ fn is_window_visible_not_iconic(hwnd: isize) -> bool {
 }
 
 #[cfg(target_os = "windows")]
+fn is_window_valid(hwnd: isize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsWindow(h_wnd: isize) -> i32;
+    }
+    unsafe { IsWindow(hwnd) != 0 }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_rounded_corners(hwnd: isize) {
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const u32,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    unsafe {
+        let pref = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &pref,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn ensure_window_visible(hwnd: isize) {
     const SW_SHOWNOACTIVATE: i32 = 4;
     #[link(name = "user32")]
@@ -1058,8 +1384,15 @@ pub fn find_live_scrcpy_hwnd_by_pid(target_pid: u32) -> isize {
 }
 
 #[cfg(target_os = "windows")]
-fn find_scrcpy_hwnd_by_pid(target_pid: u32) -> isize {
-    for _ in 0..40 {
+fn find_scrcpy_hwnd_by_pid(
+    target_pid: u32,
+    manager: &ScrcpySessionManager,
+    session_id: &str,
+) -> isize {
+    for _ in 0..120 {
+        if !manager.has_session(session_id) {
+            return 0;
+        }
         std::thread::sleep(std::time::Duration::from_millis(150));
         let hwnd = find_live_scrcpy_hwnd_by_pid(target_pid);
         if hwnd != 0 {
@@ -1070,59 +1403,13 @@ fn find_scrcpy_hwnd_by_pid(target_pid: u32) -> isize {
 }
 
 #[cfg(target_os = "windows")]
-pub fn get_hwnd_client_screen_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
-    const SW_RESTORE: i32 = 9;
-    #[repr(C)]
-    struct Point {
-        x: i32,
-        y: i32,
-    }
-    #[link(name = "user32")]
-    extern "system" {
-        fn IsIconic(h_wnd: isize) -> i32;
-        fn ShowWindow(h_wnd: isize, n_cmd_show: i32) -> i32;
-        fn GetClientRect(h_wnd: isize, lp_rect: *mut WinRect) -> i32;
-        fn ClientToScreen(h_wnd: isize, lp_point: *mut Point) -> i32;
-    }
-    let mut rect = WinRect {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    let mut pt = Point { x: 0, y: 0 };
-    unsafe {
-        if IsIconic(hwnd) != 0 {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-            std::thread::sleep(std::time::Duration::from_millis(120));
-        }
-        if GetClientRect(hwnd, &mut rect) != 0 && ClientToScreen(hwnd, &mut pt) != 0 {
-            let w = rect.right - rect.left;
-            let h = rect.bottom - rect.top;
-            if w > 0 && h > 0 {
-                return Some((pt.x, pt.y, w, h));
-            }
-        }
-    }
-    get_hwnd_rect(hwnd).and_then(|r| {
-        let w = r.right - r.left;
-        let h = r.bottom - r.top;
-        if w > 0 && h > 0 {
-            Some((r.left, r.top, w, h))
-        } else {
-            None
-        }
-    })
-}
-
-#[cfg(target_os = "windows")]
 fn apply_icon_to_scrcpy_pid(
     app: &AppHandle,
     manager: &ScrcpySessionManager,
     session_id: &str,
     target_pid: u32,
 ) {
-    let hwnd = find_scrcpy_hwnd_by_pid(target_pid);
+    let hwnd = find_scrcpy_hwnd_by_pid(target_pid, manager, session_id);
     if hwnd != 0 {
         {
             let mut guard = manager.inner.lock().unwrap();
@@ -1144,20 +1431,7 @@ fn setup_borderless_window_and_pill(
     device_name: String,
     always_on_top: bool,
 ) {
-    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-    const DWMWCP_ROUND: u32 = 2;
-
-    #[link(name = "dwmapi")]
-    extern "system" {
-        fn DwmSetWindowAttribute(
-            hwnd: isize,
-            dw_attribute: u32,
-            pv_attribute: *const u32,
-            cb_attribute: u32,
-        ) -> i32;
-    }
-
-    let scrcpy_hwnd = find_scrcpy_hwnd_by_pid(target_pid);
+    let scrcpy_hwnd = find_scrcpy_hwnd_by_pid(target_pid, &manager, &session_id);
     if scrcpy_hwnd == 0 {
         return;
     }
@@ -1166,15 +1440,7 @@ fn setup_borderless_window_and_pill(
     // then apply Windows 11 rounded corners and Mirra's taskbar icon.
     std::thread::sleep(std::time::Duration::from_millis(300));
     apply_mirra_window_icon(&app, scrcpy_hwnd);
-    unsafe {
-        let pref = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
-            scrcpy_hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &pref,
-            std::mem::size_of::<u32>() as u32,
-        );
-    }
+    apply_rounded_corners(scrcpy_hwnd);
 
     let Some(rect) = get_hwnd_rect(scrcpy_hwnd) else {
         return;
@@ -1198,7 +1464,7 @@ fn setup_borderless_window_and_pill(
 
         let Ok(win) = WebviewWindowBuilder::new(&app_h, &pill_label, WebviewUrl::App(url.into()))
             .title(format!("Mirra Pill - {device_name}"))
-            .inner_size(180.0, 28.0)
+            .inner_size(236.0, 28.0)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -1212,7 +1478,7 @@ fn setup_borderless_window_and_pill(
 
         let pill_size = win
             .outer_size()
-            .unwrap_or(tauri::PhysicalSize::new(180, 28));
+            .unwrap_or(tauri::PhysicalSize::new(236, 28));
         let scrcpy_w = (rect.right - rect.left).max(180);
         let scrcpy_h = (rect.bottom - rect.top).max(240);
         let aspect = scrcpy_w as f64 / scrcpy_h as f64;
@@ -1274,7 +1540,15 @@ fn setup_borderless_window_and_pill(
         let grip_for_pill = grip_win.clone();
         win.on_window_event(move |ev| {
             if let WindowEvent::Moved(pos) = ev {
-                let live_rect = get_hwnd_rect(scrcpy_hwnd);
+                let active_hwnd = if is_window_valid(scrcpy_hwnd) {
+                    scrcpy_hwnd
+                } else {
+                    find_live_scrcpy_hwnd_by_pid(target_pid)
+                };
+                if active_hwnd == 0 {
+                    return;
+                }
+                let live_rect = get_hwnd_rect(active_hwnd);
                 let live_w = live_rect
                     .map(|r| (r.right - r.left).max(180))
                     .unwrap_or(scrcpy_w);
@@ -1283,7 +1557,7 @@ fn setup_borderless_window_and_pill(
                     .unwrap_or(scrcpy_h);
                 let target_x = pos.x - (live_w - pill_w) / 2;
                 let target_y = pos.y + pill_h + 4;
-                move_hwnd(scrcpy_hwnd, target_x, target_y);
+                move_hwnd(active_hwnd, target_x, target_y);
                 if let Some(ref g) = grip_for_pill {
                     let _ = g.set_position(tauri::PhysicalPosition::new(
                         target_x + live_w - 3,
@@ -1301,6 +1575,7 @@ fn setup_borderless_window_and_pill(
             proc.pill_w = pill_w;
             proc.pill_h = pill_h;
             proc.grip_h = grip_h;
+            proc.last_synced_rect = Some((rect.left, initial_top, scrcpy_w, scrcpy_h));
             if grip_win.is_some() {
                 proc.grip_window_label = Some(grip_label);
             }

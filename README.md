@@ -25,6 +25,10 @@
   <img src="docs/preview-phone.png" alt="Mirra Demo Mode phone mirroring window" width="245" />
 </p>
 
+<p align="center">
+  <img src="docs/preview-game.png" alt="Mobile Legends running in Mirra" width="820" />
+</p>
+
 ---
 
 ## Why Mirra
@@ -33,15 +37,17 @@ Command-line `scrcpy` and `adb` are fast and reliable, but non-technical users s
 
 ## Capabilities
 
-- **Multi-device rail:** Polls USB and Wi-Fi devices every 2 seconds, showing model, Android version, battery percentage, charging state, and connection transport.
-- **Stream presets and quality controls:** Switch between Performance (720p, 4 Mbps), Balanced (1080p, 8 Mbps), Ultra (1440p, 16 Mbps), or custom resolution, FPS, and bitrate. Includes toggles for Borderless (rounded-corner window with a floating drag pill and edge resizing), Turn Screen Off, Audio Forwarding, Stay Awake, and Always on Top.
-- **DeX-style app windows:** Scans launchable Android apps via `scrcpy --list-apps`, extracts and caches launcher icons from the device APK, and opens individual apps inside isolated virtual displays (`--new-display=<size> --start-app=+<pkg>`). Supports Phone, Tablet, and Desktop display presets plus Pinned Favorites.
+- **Multi-device rail:** Polls USB and Wi-Fi devices every 2 seconds using batched ADB commands (1 shell call per device), showing model, Android version, battery percentage, charging state, and connection transport.
+- **Stream presets, Opus audio, and floating pill capture:** Switch between Performance (720p, 4 Mbps), Balanced (1080p, 8 Mbps), Ultra (1440p, 16 Mbps), or custom resolution, FPS, and bitrate, with **Opus** default audio (`64k-320k`, default `192k`) and `ABOVE_NORMAL` process priority. Includes toggles for Borderless (rounded-corner window with a floating drag pill, 1-click **PNG Screenshot & MP4 Recording** saved directly to PC without conflicting with Android's recorder, and edge resizing), Turn Screen Off, Audio Forwarding, Stay Awake, Always on Top, and native `scrcpy` UHID Gaming Input.
+- **Simplified DeX-style app launcher:** Scans launchable Android apps via `scrcpy --list-apps`, extracts and caches launcher icons from the device APK, and launches apps cleanly with Single Window, Clean Display, and Main-Display Compatibility Mode enabled by default to avoid virtual-display decoder errors. Supports Pinned Favorites.
 - **File push and APK install:** Drag files or `.apk` packages onto the dropzone, or pick them with the file dialog. Regular files push to `/sdcard/Download`; `.apk` files install via `adb install -r`.
 - **Wireless handoff and pairing:**
   - 1-click **Switch to Wi-Fi** (`adb tcpip 5555`, automatic IP lookup, and `adb connect`) with an optional **Auto-Handoff on USB connect** setting.
   - **QR Code pairing (Android 11+)** backed by a Rust mDNS listener (`_adb-tls-pairing._tcp` and `_adb-tls-connect._tcp`), plus a manual IP and 6-digit code tab when mDNS is blocked.
 - **System tray and process cleanup:** Closing the window minimizes Mirra to the Windows System Tray. Quitting terminates all `scrcpy` child processes started by the app.
 - **Demo mode:** Toggle **Demo / Mock Mode** in Settings to preview the full interface without a physical phone attached.
+
+See [CHANGELOG.md](CHANGELOG.md) for recent changes and fixes.
 
 ## Architecture
 

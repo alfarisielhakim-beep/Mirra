@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { GripHorizontal, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Check, Circle, GripHorizontal, Square, X } from "lucide-react";
 import { api } from "../lib/tauri";
 
 interface MirrorPillProps {
@@ -8,10 +8,51 @@ interface MirrorPillProps {
 }
 
 export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
+  const [shotDone, setShotDone] = useState(false);
+  const [shotBusy, setShotBusy] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recBusy, setRecBusy] = useState(false);
+  const shotTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     document.documentElement.style.background = "transparent";
     document.body.style.background = "transparent";
+    return () => {
+      if (shotTimerRef.current !== null) {
+        window.clearTimeout(shotTimerRef.current);
+      }
+    };
   }, []);
+
+  const handleScreenshot = async () => {
+    if (!sessionId || shotBusy) return;
+    setShotBusy(true);
+    try {
+      await api.captureSessionScreenshot(sessionId);
+      setShotDone(true);
+      if (shotTimerRef.current !== null) {
+        window.clearTimeout(shotTimerRef.current);
+      }
+      shotTimerRef.current = window.setTimeout(() => setShotDone(false), 1500);
+    } catch {
+      // Errors are surfaced via main app events if needed.
+    } finally {
+      setShotBusy(false);
+    }
+  };
+
+  const handleToggleRecord = async () => {
+    if (!sessionId || recBusy) return;
+    setRecBusy(true);
+    try {
+      const res = await api.toggleSessionRecording(sessionId);
+      setIsRecording(res.recording);
+    } catch {
+      setIsRecording(false);
+    } finally {
+      setRecBusy(false);
+    }
+  };
 
   const handleClose = () => {
     if (sessionId) {
@@ -24,7 +65,7 @@ export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
       <div
         data-tauri-drag-region
         title={`Drag to move ${deviceName}`}
-        className="h-6 px-2.5 rounded-full bg-zinc-950/90 border border-white/15 text-zinc-200 shadow-lg flex items-center gap-2 cursor-grab active:cursor-grabbing"
+        className="h-6 px-2.5 rounded-full bg-zinc-950/90 border border-white/15 text-zinc-200 shadow-lg flex items-center gap-1.5 cursor-grab active:cursor-grabbing"
       >
         <GripHorizontal
           data-tauri-drag-region
@@ -33,10 +74,46 @@ export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
         />
         <span
           data-tauri-drag-region
-          className="text-[11px] font-medium tracking-tight truncate max-w-[96px] pointer-events-none"
+          className="text-[11px] font-medium tracking-tight truncate max-w-[92px] pointer-events-none"
         >
           {deviceName}
         </span>
+        <button
+          type="button"
+          onClick={handleScreenshot}
+          disabled={shotBusy}
+          aria-label="Take screenshot"
+          title="Save PNG screenshot"
+          className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 ${
+            shotDone
+              ? "text-emerald-400 bg-emerald-500/20"
+              : "text-zinc-300 hover:text-white hover:bg-white/15"
+          }`}
+        >
+          {shotDone ? (
+            <Check className="w-3 h-3" aria-hidden="true" />
+          ) : (
+            <Camera className="w-3 h-3" aria-hidden="true" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleRecord}
+          disabled={recBusy}
+          aria-label={isRecording ? "Stop recording" : "Start recording"}
+          title={isRecording ? "Stop MP4 recording" : "Record screen to MP4"}
+          className={`w-4 h-4 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 ${
+            isRecording
+              ? "text-rose-400 bg-rose-500/25 animate-pulse"
+              : "text-rose-400 hover:text-rose-300 hover:bg-white/15"
+          }`}
+        >
+          {isRecording ? (
+            <Square className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+          ) : (
+            <Circle className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
+          )}
+        </button>
         <button
           type="button"
           onClick={handleClose}
