@@ -26,7 +26,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/preview-game.png" alt="Mobile Legends running in Mirra" width="820" />
+  <img src="docs/preview-game-lobby.png" alt="Mobile Legends lobby running in Mirra" width="405" />
+  &nbsp;
+  <img src="docs/preview-game.png" alt="Mobile Legends match running in Mirra" width="405" />
 </p>
 
 ---
