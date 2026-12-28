@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Resolution presets now target the shorter side of the phone screen, so 1080p on a 1080x2400 phone streams at full resolution instead of 486x1080. DeX Apps windows and recordings follow the same rule.
+- DeX Apps windows now respect **Turn Screen Off** and **Stay Awake**.
+
+### Fixed
+- MP4 recordings are now closed properly by `scrcpy` instead of being killed after 4 seconds. Failed recordings and screenshots are reported on the pill and in the main window.
+- Launching an app from **DeX Apps** no longer force-stops it first.
+- Closing a demo window now ends its session. With **Minimize to System Tray** off, closing the main window quits Mirra.
+- Refused wireless connections and pairings are reported as errors instead of success.
+- **Switch to Wi-Fi** ignores mobile data and VPN addresses and retries slow phones. Auto-Handoff runs again after the cable is replugged.
+- App icon lookup remembers apps without a usable icon, skips APKs over 100 MB, and removes leftover downloads at startup.
+
 ## v0.1.0 (2026-12-20)
 
 ### Added

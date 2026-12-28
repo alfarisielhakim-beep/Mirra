@@ -167,13 +167,9 @@ export function AppDrawer({
             packageName: item.packageName,
             isMock: false,
           });
-          if (!cancelled) {
-            setIconCache((prev) => ({ ...prev, [item.packageName]: dataUrl }));
-          }
+          setIconCache((prev) => ({ ...prev, [item.packageName]: dataUrl }));
         } catch {
-          if (!cancelled) {
-            setIconCache((prev) => ({ ...prev, [item.packageName]: null }));
-          }
+          setIconCache((prev) => ({ ...prev, [item.packageName]: null }));
         }
       }
     })();

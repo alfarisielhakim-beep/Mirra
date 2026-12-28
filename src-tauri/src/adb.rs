@@ -52,18 +52,52 @@ struct BatchedDeviceProps {
     ip_address: Option<String>,
 }
 
+// Mobile data (rmnet) and VPN (tun) routes also carry a `src` address, but the PC cannot reach those.
 fn parse_ip_route(section: &str) -> Option<String> {
-    for line in section.lines() {
+    section.lines().find_map(|line| {
         let parts: Vec<&str> = line.split_whitespace().collect();
-        if let Some(pos) = parts.iter().position(|&p| p == "src") {
-            if let Some(ip) = parts.get(pos + 1) {
-                if !ip.starts_with("127.") {
-                    return Some((*ip).to_string());
-                }
-            }
+        let value_after = |key: &str| {
+            let pos = parts.iter().position(|&p| p == key)?;
+            parts.get(pos + 1).copied()
+        };
+        if !value_after("dev")?.starts_with("wlan") {
+            return None;
         }
+        value_after("src").map(str::to_string)
+    })
+}
+
+fn parse_wm_size(out: &str) -> Option<(u32, u32)> {
+    let size_of = |label: &str| {
+        let (w, h) = out
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(label))?
+            .trim()
+            .split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    };
+    size_of("Override size:").or_else(|| size_of("Physical size:"))
+}
+
+fn long_side_limit(short_side_target: u32, (w, h): (u32, u32)) -> u32 {
+    let (short, long) = (w.min(h), w.max(h));
+    if short_side_target == 0 || short <= short_side_target {
+        return 0;
     }
-    None
+    (long * short_side_target).div_ceil(short)
+}
+
+/// Converts a "1080p" style target into a scrcpy `--max-size` value (0 = unlimited).
+/// scrcpy caps the longer side, so passing 1080 directly would shrink a 1080x2400 phone to 486x1080.
+pub fn max_size_for(adb_path: &str, serial: &str, short_side_target: u32) -> u32 {
+    if short_side_target == 0 {
+        return 0;
+    }
+    run_adb_stdout(adb_path, &["-s", serial, "shell", "wm", "size"])
+        .ok()
+        .and_then(|out| parse_wm_size(&out))
+        .map(|size| long_side_limit(short_side_target, size))
+        .unwrap_or(short_side_target)
 }
 
 fn parse_battery_section(section: &str) -> (Option<u8>, bool) {
@@ -322,25 +356,88 @@ pub fn switch_to_wifi(adb_path: &str, serial: &str) -> Result<String, String> {
         .ok_or_else(|| "Device is not connected to a Wi-Fi network.".to_string())?;
 
     run_adb_stdout(adb_path, &["-s", serial, "tcpip", "5555"])?;
-    std::thread::sleep(std::time::Duration::from_millis(900));
 
     let target = format!("{ip}:5555");
-    let out = run_adb_stdout(adb_path, &["connect", &target])?;
-    if out.to_lowercase().contains("connected") || out.to_lowercase().contains("already") {
-        Ok(target)
+    let mut last_err = String::new();
+    // adbd restarts after `tcpip`; slower phones need more than one second before they accept a connection.
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        match connect_device(adb_path, &target) {
+            Ok(_) => return Ok(target),
+            Err(e) => last_err = e,
+        }
+    }
+    Err(last_err)
+}
+
+// adb exits with code 0 even when a connection or pairing is refused, so only its text is reliable.
+fn require_success(out: String, prefixes: &[&str]) -> Result<String, String> {
+    if prefixes.iter().any(|p| out.lines().any(|l| l.trim().starts_with(p))) {
+        Ok(out)
     } else {
-        Err(format!("ADB connect returned: {out}"))
+        Err(out)
     }
 }
 
 pub fn pair_device(adb_path: &str, addr: &str, code: &str) -> Result<String, String> {
-    run_adb_stdout(adb_path, &["pair", addr, code])
+    let out = run_adb_stdout(adb_path, &["pair", addr, code])?;
+    require_success(out, &["Successfully paired to"])
 }
 
 pub fn connect_device(adb_path: &str, addr: &str) -> Result<String, String> {
-    run_adb_stdout(adb_path, &["connect", addr])
+    let out = run_adb_stdout(adb_path, &["connect", addr])?;
+    require_success(out, &["connected to", "already connected to"])
 }
 
 pub fn disconnect_device(adb_path: &str, addr: &str) -> Result<String, String> {
     run_adb_stdout(adb_path, &["disconnect", addr])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ip_route_skips_mobile_data_and_vpn() {
+        let routes = "10.62.14.0/30 dev rmnet_data1 proto kernel scope link src 10.62.14.2\n\
+                      10.8.0.0/24 dev tun0 proto kernel scope link src 10.8.0.2\n\
+                      192.168.1.0/24 dev wlan0 proto kernel scope link src 192.168.1.42";
+        assert_eq!(parse_ip_route(routes).as_deref(), Some("192.168.1.42"));
+        assert_eq!(parse_ip_route(routes.lines().next().unwrap()), None);
+        assert_eq!(parse_ip_route(""), None);
+    }
+
+    #[test]
+    fn wm_size_prefers_override() {
+        assert_eq!(parse_wm_size("Physical size: 1080x2400"), Some((1080, 2400)));
+        assert_eq!(
+            parse_wm_size("Physical size: 1440x3088\r\nOverride size: 1080x2316\r\n"),
+            Some((1080, 2316))
+        );
+        assert_eq!(parse_wm_size("error: closed"), None);
+    }
+
+    #[test]
+    fn size_limit_targets_the_short_side() {
+        assert_eq!(long_side_limit(720, (1080, 2400)), 1600);
+        assert_eq!(long_side_limit(1080, (1440, 3088)), 2316);
+        assert_eq!(long_side_limit(720, (2560, 1600)), 1152);
+        assert_eq!(long_side_limit(1080, (1080, 2400)), 0);
+        assert_eq!(long_side_limit(0, (1080, 2400)), 0);
+    }
+
+    #[test]
+    fn refused_connection_is_an_error() {
+        let ok = ["connected to", "already connected to"];
+        assert!(require_success("connected to 192.168.1.42:5555".into(), &ok).is_ok());
+        assert!(require_success("already connected to 192.168.1.42:5555".into(), &ok).is_ok());
+        for out in [
+            "cannot connect to 127.0.0.1:1: actively refused (10061)",
+            "failed to connect to 192.168.1.42:5555",
+            "failed to authenticate to 192.168.1.42:5555",
+            "",
+        ] {
+            assert!(require_success(out.into(), &ok).is_err(), "{out}");
+        }
+    }
 }

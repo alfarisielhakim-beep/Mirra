@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, Check, Circle, GripHorizontal, Square, X } from "lucide-react";
-import { api } from "../lib/tauri";
+import { api, events } from "../lib/tauri";
 
 interface MirrorPillProps {
   sessionId: string;
@@ -12,6 +12,7 @@ export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
   const [shotBusy, setShotBusy] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recBusy, setRecBusy] = useState(false);
+  const [captureFailed, setCaptureFailed] = useState(false);
   const shotTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -24,6 +25,24 @@ export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
     };
   }, []);
 
+  useEffect(() => {
+    const unlisten = events.onRecordingEnded((ended) => {
+      if (ended.sessionId !== sessionId) return;
+      setIsRecording(false);
+      if (!ended.saved) setCaptureFailed(true);
+    });
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [sessionId]);
+
+  // The main window may be hidden in the tray, so failures must show on the pill too.
+  useEffect(() => {
+    if (!captureFailed) return;
+    const timer = window.setTimeout(() => setCaptureFailed(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [captureFailed]);
+
   const handleScreenshot = async () => {
     if (!sessionId || shotBusy) return;
     setShotBusy(true);
@@ -35,7 +54,7 @@ export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
       }
       shotTimerRef.current = window.setTimeout(() => setShotDone(false), 1500);
     } catch {
-      // Errors are surfaced via main app events if needed.
+      setCaptureFailed(true);
     } finally {
       setShotBusy(false);
     }
@@ -49,6 +68,7 @@ export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
       setIsRecording(res.recording);
     } catch {
       setIsRecording(false);
+      setCaptureFailed(true);
     } finally {
       setRecBusy(false);
     }
@@ -74,9 +94,12 @@ export function MirrorPill({ sessionId, deviceName }: MirrorPillProps) {
         />
         <span
           data-tauri-drag-region
-          className="text-[11px] font-medium tracking-tight truncate max-w-[92px] pointer-events-none"
+          role="status"
+          className={`text-[11px] font-medium tracking-tight truncate max-w-[92px] pointer-events-none ${
+            captureFailed ? "text-rose-300" : ""
+          }`}
         >
-          {deviceName}
+          {captureFailed ? "Capture failed" : deviceName}
         </span>
         <button
           type="button"

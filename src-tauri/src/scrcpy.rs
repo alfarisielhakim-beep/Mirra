@@ -1,21 +1,22 @@
-use crate::adb::{hidden_command, hidden_command_priority};
+use crate::adb::{hidden_command, hidden_command_priority, max_size_for, run_adb_stdout};
 use crate::models::{
     AndroidAppInfo, AppSession, MirrorConfig, RecordingToggleResult, VirtualDisplayPreset,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use uuid::Uuid;
 use zip::ZipArchive;
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+/// Pulling a larger APK for one icon would saturate Wi-Fi while a mirror is running.
+const MAX_ICON_APK_BYTES: u64 = 100 * 1024 * 1024;
 
 pub struct ManagedProcess {
     pub info: AppSession,
@@ -140,22 +141,8 @@ impl ScrcpySessionManager {
             "--window-title".to_string(),
             format!("Mirra - {device_name}"),
         ];
+        push_common_args(&mut args, config, allow_audio);
 
-        if config.max_size > 0 {
-            args.push("--max-size".to_string());
-            args.push(config.max_size.to_string());
-        }
-        push_stream_quality_and_input_args(&mut args, config, allow_audio);
-
-        if config.turn_screen_off {
-            args.push("--turn-screen-off".to_string());
-        }
-        if config.stay_awake {
-            args.push("--stay-awake".to_string());
-        }
-        if config.always_on_top {
-            args.push("--always-on-top".to_string());
-        }
         if config.borderless {
             args.push("--window-borderless".to_string());
         }
@@ -289,20 +276,11 @@ impl ScrcpySessionManager {
             }
         }
 
-        args.push(format!("--start-app=+{}", app_info.package_name));
+        args.push(format!("--start-app={}", app_info.package_name));
         args.push("--window-title".to_string());
         args.push(format!("{} - {device_name}", app_info.name));
 
-        if config.max_size > 0 && config.max_size < 1080 {
-            args.push("--max-size".to_string());
-            args.push(config.max_size.to_string());
-        }
-
-        push_stream_quality_and_input_args(&mut args, config, allow_audio);
-
-        if config.always_on_top {
-            args.push("--always-on-top".to_string());
-        }
+        push_common_args(&mut args, config, allow_audio);
 
         self.spawn_and_track(
             app,
@@ -404,6 +382,22 @@ impl ScrcpySessionManager {
         let app_handle = app.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(500));
+
+            let ended_recording = {
+                let mut guard = manager.inner.lock().unwrap();
+                guard.get_mut(&session_id).and_then(take_ended_recording)
+            };
+            if let Some((child, path)) = ended_recording {
+                let saved = finish_and_report_recording(Some(&app_handle), child, &path);
+                let _ = app_handle.emit(
+                    "recording-ended",
+                    RecordingEnded {
+                        session_id: session_id.clone(),
+                        saved,
+                    },
+                );
+            }
+
             let (exit_status, overlay_sync) = {
                 let mut guard = manager.inner.lock().unwrap();
                 match guard.get_mut(&session_id) {
@@ -530,8 +524,8 @@ impl ScrcpySessionManager {
                     let list: Vec<AppSession> = guard.values().map(|p| p.info.clone()).collect();
                     drop(guard);
 
-                    if let Some(rec) = removed.recording_child.take() {
-                        stop_scrcpy_recording_gracefully(rec);
+                    if let Some((rec, path)) = take_recording(&mut removed) {
+                        finish_and_report_recording(Some(&app_handle), rec, &path);
                     }
 
                     if let Some(ref pill_label) = removed.pill_window_label {
@@ -673,6 +667,7 @@ impl ScrcpySessionManager {
 
     pub fn toggle_session_recording(
         &self,
+        adb_path: &str,
         scrcpy_path: &str,
         session_id: &str,
     ) -> Result<RecordingToggleResult, String> {
@@ -681,10 +676,7 @@ impl ScrcpySessionManager {
             let Some(proc) = guard.get_mut(session_id) else {
                 return Err("Mirror session is no longer active.".to_string());
             };
-            let rec = proc
-                .recording_child
-                .take()
-                .map(|child| (child, proc.recording_path.take().unwrap_or_default()));
+            let rec = take_recording(proc);
             (proc.info.device_serial.clone(), proc.info.is_mock, rec)
         };
 
@@ -696,7 +688,7 @@ impl ScrcpySessionManager {
         }
 
         if let Some((child, path)) = active_rec {
-            stop_scrcpy_recording_gracefully(child);
+            finish_recording(child, &path)?;
             return Ok(RecordingToggleResult {
                 recording: false,
                 path,
@@ -708,21 +700,15 @@ impl ScrcpySessionManager {
         let file_path = dir.join(format!("Mirra_{ts}.mp4"));
         let path_str = file_path.to_string_lossy().to_string();
 
-        let mut cmd = Command::new(scrcpy_path);
-        #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
-            cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-        }
-        let child = cmd
+        // Do not add CREATE_NEW_PROCESS_GROUP: it disables the Ctrl+C that finalizes the MP4.
+        let child = hidden_command(scrcpy_path)
             .args([
                 "-s",
                 &device_serial,
                 "--no-window",
                 "--no-control",
                 "--no-audio",
-                "--max-size=1080",
+                &format!("--max-size={}", max_size_for(adb_path, &device_serial, 1080)),
                 "--max-fps=60",
                 "--video-bit-rate=8M",
                 &format!("--record={path_str}"),
@@ -756,8 +742,8 @@ impl ScrcpySessionManager {
             (proc, list)
         };
         if let Some(mut proc) = removed.0 {
-            if let Some(rec) = proc.recording_child.take() {
-                stop_scrcpy_recording_gracefully(rec);
+            if let Some((rec, path)) = take_recording(&mut proc) {
+                finish_and_report_recording(Some(app), rec, &path);
             }
             if let Some(ref mut child) = proc.child {
                 let _ = child.kill();
@@ -789,8 +775,8 @@ impl ScrcpySessionManager {
             guard.drain().map(|(_, p)| p).collect()
         };
         for mut proc in drained {
-            if let Some(rec) = proc.recording_child.take() {
-                stop_scrcpy_recording_gracefully(rec);
+            if let Some((rec, path)) = take_recording(&mut proc) {
+                finish_and_report_recording(app, rec, &path);
             }
             if let Some(ref mut child) = proc.child {
                 let _ = child.kill();
@@ -876,7 +862,48 @@ fn local_timestamp_string() -> String {
     }
 }
 
-fn stop_scrcpy_recording_gracefully(mut child: Child) {
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordingEnded {
+    session_id: String,
+    saved: bool,
+}
+
+fn take_recording(proc: &mut ManagedProcess) -> Option<(Child, String)> {
+    let child = proc.recording_child.take()?;
+    Some((child, proc.recording_path.take().unwrap_or_default()))
+}
+
+fn take_ended_recording(proc: &mut ManagedProcess) -> Option<(Child, String)> {
+    match proc.recording_child.as_mut()?.try_wait() {
+        Ok(None) => None,
+        _ => take_recording(proc),
+    }
+}
+
+fn finish_recording(child: Child, path: &str) -> Result<(), String> {
+    let finalized = stop_scrcpy_recording_gracefully(child);
+    let has_data = fs::metadata(path).is_ok_and(|m| m.len() > 0);
+    match (finalized, has_data) {
+        (true, true) => Ok(()),
+        (false, true) => Err(format!("Recording may be unplayable, scrcpy did not close it in time: {path}")),
+        (_, false) => Err("Recording failed: no video was received from the device.".to_string()),
+    }
+}
+
+fn finish_and_report_recording(app: Option<&AppHandle>, child: Child, path: &str) -> bool {
+    let result = finish_recording(child, path);
+    if let Some(app) = app {
+        let _ = match &result {
+            Ok(()) => app.emit("capture-saved", format!("Recording saved: {path}")),
+            Err(e) => app.emit("session-error", e),
+        };
+    }
+    result.is_ok()
+}
+
+/// Returns false when scrcpy had to be killed, which leaves the MP4 without its index.
+fn stop_scrcpy_recording_gracefully(mut child: Child) -> bool {
     #[cfg(target_os = "windows")]
     {
         static CONSOLE_LOCK: Mutex<()> = Mutex::new(());
@@ -894,6 +921,8 @@ fn stop_scrcpy_recording_gracefully(mut child: Child) {
                 if AttachConsole(pid) != 0 {
                     let _ = SetConsoleCtrlHandler(0, 1);
                     let _ = GenerateConsoleCtrlEvent(0, 0);
+                    // The event arrives asynchronously; restoring the handler too early kills Mirra itself.
+                    std::thread::sleep(std::time::Duration::from_millis(300));
                     let _ = FreeConsole();
                     let _ = SetConsoleCtrlHandler(0, 0);
                 }
@@ -901,13 +930,14 @@ fn stop_scrcpy_recording_gracefully(mut child: Child) {
         }
         for _ in 0..40 {
             if let Ok(Some(_)) = child.try_wait() {
-                return;
+                return true;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
     let _ = child.kill();
     let _ = child.wait();
+    false
 }
 
 fn url_encode(s: &str) -> String {
@@ -1018,6 +1048,25 @@ pub fn list_device_apps(
     Ok(apps)
 }
 
+fn icon_cache_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .app_cache_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("mirra-cache"))
+        .join("icons")
+}
+
+/// APK pulls interrupted by an app exit stay on disk and can reach hundreds of MB each.
+pub fn remove_stale_icon_downloads(app: &AppHandle) {
+    let Ok(entries) = fs::read_dir(icon_cache_dir(app)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().ends_with(".tmp.apk") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 pub fn extract_app_icon_data_url(
     app: &AppHandle,
     adb_path: &str,
@@ -1034,18 +1083,20 @@ pub fn extract_app_icon_data_url(
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' { c } else { '_' })
         .collect();
 
-    let cache_dir = app
-        .path()
-        .app_cache_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("mirra-cache"))
-        .join("icons");
+    let cache_dir = icon_cache_dir(app);
     let _ = fs::create_dir_all(&cache_dir);
     let cached_png = cache_dir.join(format!("{safe_pkg}.png"));
+    // shortcut: a miss is remembered forever, add an expiry if apps start shipping PNG icons again
+    let miss_marker = cache_dir.join(format!("{safe_pkg}.miss"));
 
     if let Ok(bytes) = fs::read(&cached_png) {
         if bytes.starts_with(b"\x89PNG") {
             return Some(format!("data:image/png;base64,{}", BASE64.encode(bytes)));
         }
+    }
+
+    if miss_marker.exists() {
+        return None;
     }
 
     let path_out = hidden_command(adb_path)
@@ -1069,6 +1120,17 @@ pub fn extract_app_icon_data_url(
         })?
         .to_string();
 
+    let apk_size = run_adb_stdout(
+        adb_path,
+        &["-s", serial, "shell", &format!("stat -c %s '{remote_apk}'")],
+    )
+    .ok()
+    .and_then(|s| s.parse::<u64>().ok());
+    if apk_size.is_some_and(|bytes| bytes > MAX_ICON_APK_BYTES) {
+        let _ = fs::write(&miss_marker, b"");
+        return None;
+    }
+
     let tmp_apk = cache_dir.join(format!("{safe_pkg}.tmp.apk"));
     let pull = hidden_command(adb_path)
         .args(["-s", serial, "pull", &remote_apk])
@@ -1089,6 +1151,7 @@ pub fn extract_app_icon_data_url(
         return Some(format!("data:image/png;base64,{}", BASE64.encode(bytes)));
     }
 
+    let _ = fs::write(&miss_marker, b"");
     None
 }
 
@@ -1422,6 +1485,23 @@ fn apply_icon_to_scrcpy_pid(
     }
 }
 
+// Alt+F4 closes whichever overlay has focus; without this the mirror would keep running with no controls.
+#[cfg(target_os = "windows")]
+fn stop_session_on_user_close(
+    win: &WebviewWindow,
+    app: &AppHandle,
+    manager: &ScrcpySessionManager,
+    session_id: &str,
+) {
+    let (app, manager, session_id) = (app.clone(), manager.clone(), session_id.to_string());
+    win.on_window_event(move |ev| {
+        if matches!(ev, WindowEvent::CloseRequested { .. }) && manager.has_session(&session_id) {
+            let (app, manager, session_id) = (app.clone(), manager.clone(), session_id.clone());
+            std::thread::spawn(move || manager.stop_session(&app, &session_id));
+        }
+    });
+}
+
 #[cfg(target_os = "windows")]
 fn setup_borderless_window_and_pill(
     target_pid: u32,
@@ -1476,6 +1556,8 @@ fn setup_borderless_window_and_pill(
             return;
         };
 
+        stop_session_on_user_close(&win, &app_h, &manager, &session_id);
+
         let pill_size = win
             .outer_size()
             .unwrap_or(tauri::PhysicalSize::new(236, 28));
@@ -1528,6 +1610,7 @@ fn setup_borderless_window_and_pill(
             .unwrap_or(tauri::PhysicalSize::new(20, 20));
         let grip_h = grip_size.height as i32;
         if let Some(ref g) = grip_win {
+            stop_session_on_user_close(g, &app_h, &manager, &session_id);
             if let Ok(raw) = g.hwnd() {
                 set_owner_hwnd(raw.0 as isize, scrcpy_hwnd);
             }
@@ -1588,11 +1671,20 @@ fn setup_borderless_window_and_pill(
     });
 }
 
-fn push_stream_quality_and_input_args(
-    args: &mut Vec<String>,
-    config: &MirrorConfig,
-    allow_audio: bool,
-) {
+fn push_common_args(args: &mut Vec<String>, config: &MirrorConfig, allow_audio: bool) {
+    if config.max_size > 0 {
+        args.push("--max-size".to_string());
+        args.push(config.max_size.to_string());
+    }
+    if config.turn_screen_off {
+        args.push("--turn-screen-off".to_string());
+    }
+    if config.stay_awake {
+        args.push("--stay-awake".to_string());
+    }
+    if config.always_on_top {
+        args.push("--always-on-top".to_string());
+    }
     if config.max_fps > 0 {
         args.push("--max-fps".to_string());
         args.push(config.max_fps.to_string());

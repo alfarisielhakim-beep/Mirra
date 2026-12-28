@@ -9,6 +9,7 @@ import type {
   MirrorConfig,
   QrPairingSession,
   QrPairingStatus,
+  RecordingEnded,
   RecordingToggleResult,
   TransferResult,
   VirtualDisplayPreset,
@@ -89,4 +90,6 @@ export const events = {
     listen<string>("session-error", (e) => cb(e.payload)),
   onCaptureSaved: (cb: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>("capture-saved", (e) => cb(e.payload)),
+  onRecordingEnded: (cb: (ended: RecordingEnded) => void): Promise<UnlistenFn> =>
+    listen<RecordingEnded>("recording-ended", (e) => cb(e.payload)),
 };

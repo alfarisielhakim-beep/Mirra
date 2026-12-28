@@ -11,7 +11,7 @@ use crate::models::{
 };
 use crate::network::{QrPairingManager, QrPairingSession};
 use crate::scrcpy::ScrcpySessionManager;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 
@@ -78,6 +78,22 @@ fn get_sessions(state: State<'_, AppState>) -> Vec<AppSession> {
     state.sessions.list_sessions()
 }
 
+async fn resolve_max_size(
+    adb_path: String,
+    device_serial: String,
+    mut config: MirrorConfig,
+    is_mock: bool,
+) -> Result<MirrorConfig, String> {
+    if !is_mock {
+        config.max_size = tokio::task::spawn_blocking(move || {
+            adb::max_size_for(&adb_path, &device_serial, config.max_size)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(config)
+}
+
 #[tauri::command]
 async fn start_mirroring(
     app: AppHandle,
@@ -88,7 +104,9 @@ async fn start_mirroring(
     is_mock: bool,
 ) -> Result<AppSession, String> {
     let custom_dir = state.settings.lock().unwrap().custom_scrcpy_dir.clone();
-    let (_, scrcpy_path, _) = config::resolve_binaries(&app, custom_dir.as_deref());
+    let (adb_path, scrcpy_path, _) = config::resolve_binaries(&app, custom_dir.as_deref());
+    let mirror_config =
+        resolve_max_size(adb_path, device_serial.clone(), mirror_config, is_mock).await?;
     state.sessions.start_mirror(
         &app,
         &scrcpy_path,
@@ -114,7 +132,9 @@ async fn start_app_window(
     is_mock: bool,
 ) -> Result<AppSession, String> {
     let custom_dir = state.settings.lock().unwrap().custom_scrcpy_dir.clone();
-    let (_, scrcpy_path, _) = config::resolve_binaries(&app, custom_dir.as_deref());
+    let (adb_path, scrcpy_path, _) = config::resolve_binaries(&app, custom_dir.as_deref());
+    let mirror_config =
+        resolve_max_size(adb_path, device_serial.clone(), mirror_config, is_mock).await?;
     state.sessions.start_app_window(
         &app,
         &scrcpy_path,
@@ -131,8 +151,16 @@ async fn start_app_window(
 }
 
 #[tauri::command]
-fn stop_session(app: AppHandle, state: State<'_, AppState>, session_id: String) -> Result<(), String> {
-    state.sessions.stop_session(&app, &session_id)
+async fn stop_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    // Finalizing a recording can take seconds, so keep it off the UI thread.
+    let sessions = state.sessions.clone();
+    tokio::task::spawn_blocking(move || sessions.stop_session(&app, &session_id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -149,8 +177,16 @@ fn resize_mirror_session(
 }
 
 #[tauri::command]
-fn stop_all_sessions(app: AppHandle, state: State<'_, AppState>) {
-    state.sessions.stop_all(Some(&app));
+async fn stop_all_sessions(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let sessions = state.sessions.clone();
+    tokio::task::spawn_blocking(move || sessions.stop_all(Some(&app)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn report_capture_error(app: &AppHandle, err: String) -> String {
+    let _ = app.emit("session-error", &err);
+    err
 }
 
 #[tauri::command]
@@ -166,7 +202,8 @@ async fn capture_session_screenshot(
         sessions.capture_session_screenshot(&adb_path, &session_id)
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?
+    .map_err(|e| report_capture_error(&app, e))?;
     let _ = app.emit("capture-saved", format!("Screenshot saved: {path}"));
     Ok(path)
 }
@@ -178,13 +215,14 @@ async fn toggle_session_recording(
     session_id: String,
 ) -> Result<RecordingToggleResult, String> {
     let custom_dir = state.settings.lock().unwrap().custom_scrcpy_dir.clone();
-    let (_, scrcpy_path, _) = config::resolve_binaries(&app, custom_dir.as_deref());
+    let (adb_path, scrcpy_path, _) = config::resolve_binaries(&app, custom_dir.as_deref());
     let sessions = state.sessions.clone();
     let res = tokio::task::spawn_blocking(move || {
-        sessions.toggle_session_recording(&scrcpy_path, &session_id)
+        sessions.toggle_session_recording(&adb_path, &scrcpy_path, &session_id)
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?
+    .map_err(|e| report_capture_error(&app, e))?;
     if !res.recording {
         let _ = app.emit("capture-saved", format!("Recording saved: {}", res.path));
     }
@@ -327,7 +365,10 @@ fn cancel_qr_pairing(state: State<'_, AppState>) {
 
 fn spawn_device_poller(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let mut handoff_attempted: HashSet<String> = HashSet::new();
+        // USB serial -> polls since it was last seen. `adb tcpip` drops the device for a few polls,
+        // so only a longer absence counts as unplugged and allows another handoff.
+        const UNPLUGGED_AFTER_POLLS: u8 = 5;
+        let mut handoff_attempted: HashMap<String, u8> = HashMap::new();
         loop {
             let (custom_dir, mock_mode, auto_handoff) = {
                 let state = app.state::<AppState>();
@@ -345,21 +386,37 @@ fn spawn_device_poller(app: AppHandle) {
             if let Ok(Ok(devices)) =
                 tokio::task::spawn_blocking(move || adb::poll_devices(&adb_clone, mock_mode)).await
             {
+                handoff_attempted.retain(|serial, missed| {
+                    *missed = if devices.iter().any(|d| &d.serial == serial) {
+                        0
+                    } else {
+                        *missed + 1
+                    };
+                    *missed < UNPLUGGED_AFTER_POLLS
+                });
+
                 if auto_handoff {
                     for dev in &devices {
+                        // Restarting adbd would cut a Wi-Fi session that is already running.
+                        let already_on_wifi = devices.iter().any(|d| {
+                            d.transport == DeviceTransport::Wifi && d.ip_address == dev.ip_address
+                        });
                         if dev.transport == DeviceTransport::Usb
                             && dev.state == "device"
                             && dev.ip_address.is_some()
-                            && !handoff_attempted.contains(&dev.serial)
+                            && !already_on_wifi
+                            && !handoff_attempted.contains_key(&dev.serial)
                         {
-                            handoff_attempted.insert(dev.serial.clone());
+                            handoff_attempted.insert(dev.serial.clone(), 0);
                             let adb_h = adb_path.clone();
                             let serial_h = dev.serial.clone();
                             let app_h = app.clone();
                             tokio::task::spawn_blocking(move || {
-                                if let Ok(target) = adb::switch_to_wifi(&adb_h, &serial_h) {
-                                    let _ = app_h.emit("auto-handoff-complete", target);
-                                }
+                                let _ = match adb::switch_to_wifi(&adb_h, &serial_h) {
+                                    Ok(target) => app_h.emit("auto-handoff-complete", target),
+                                    Err(e) => app_h
+                                        .emit("session-error", format!("Wi-Fi handoff failed: {e}")),
+                                };
                             });
                         }
                     }
@@ -386,11 +443,16 @@ pub fn run() {
                 latest_devices: Arc::new(Mutex::new(Vec::new())),
                 qr_pairing: QrPairingManager::default(),
             });
+            scrcpy::remove_stale_icon_downloads(app.handle());
             tray::setup_tray(app.handle())?;
             spawn_device_poller(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Demo, pill and grip windows must really close; hiding them would leave ghost sessions.
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let minimize = {
                     let state = window.app_handle().state::<AppState>();
@@ -400,6 +462,9 @@ pub fn run() {
                 if minimize {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    // Open mirror overlays would otherwise keep the app alive without a main window.
+                    window.app_handle().exit(0);
                 }
             }
         })

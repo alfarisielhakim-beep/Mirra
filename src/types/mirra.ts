@@ -69,6 +69,11 @@ export interface RecordingToggleResult {
   path: string;
 }
 
+export interface RecordingEnded {
+  sessionId: string;
+  saved: boolean;
+}
+
 export interface AndroidAppInfo {
   name: string;
   packageName: string;

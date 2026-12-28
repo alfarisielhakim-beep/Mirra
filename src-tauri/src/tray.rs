@@ -25,8 +25,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "stop_all" => {
-                let state = app.state::<AppState>();
-                state.sessions.stop_all(Some(app));
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    app.state::<AppState>().sessions.stop_all(Some(&app));
+                });
             }
             "quit" => {
                 let state = app.state::<AppState>();
