@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.2 (2026-12-28)
 
 ### Added
 - Short animations for buttons, tabs, switches, sliders, app tiles, the Advanced section and the About dialog. They only run on interaction and follow the Windows animation setting.

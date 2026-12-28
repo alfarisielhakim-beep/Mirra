@@ -10,7 +10,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-4f46e5.svg" alt="Apache 2.0 License" /></a>
     <img src="https://img.shields.io/badge/Tauri-v2-24C8DB.svg" alt="Tauri v2" />
     <img src="https://img.shields.io/badge/Platform-Windows_x64-0078D6.svg" alt="Windows x64" />
-    <a href="https://github.com/alfarisielhakim-beep/mirra/releases/tag/v0.1.1"><img src="https://img.shields.io/badge/Download-v0.1.1-10b981.svg" alt="Download Mirra v0.1.1" /></a>
+    <a href="https://github.com/alfarisielhakim-beep/mirra/releases/tag/v0.1.2"><img src="https://img.shields.io/badge/Download-v0.1.2-10b981.svg" alt="Download Mirra v0.1.2" /></a>
   </p>
 
   <br />
@@ -110,7 +110,7 @@ flowchart LR
 
 ### Option 1: Windows installer (recommended)
 
-1. Download `Mirra_0.1.1_x64-setup.exe` from the [v0.1.1 release](https://github.com/alfarisielhakim-beep/mirra/releases/tag/v0.1.1). It includes `scrcpy` and `adb`.
+1. Download `Mirra_0.1.2_x64-setup.exe` from the [v0.1.2 release](https://github.com/alfarisielhakim-beep/mirra/releases/tag/v0.1.2). It includes `scrcpy` and `adb`.
 2. Run the installer and open Mirra.
 3. Connect your phone over USB, or pair it in the **Wireless** tab.
 
