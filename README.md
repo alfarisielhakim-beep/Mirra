@@ -2,8 +2,8 @@
   <img src="src-tauri/icons/icon.png" alt="Mirra logo" width="84" height="84" />
   <h1>Mirra</h1>
   <p>
-    Desktop control center for Android mirroring, wireless ADB pairing, and DeX-style app windows.<br />
-    Built with <strong>Tauri v2</strong>, <strong>Rust</strong>, <strong>React</strong>, and <strong>scrcpy</strong>.
+    Mirror and control your Android phone from a Windows PC.<br />
+    Built on <a href="https://github.com/Genymobile/scrcpy">scrcpy</a> with Tauri, Rust, and React.
   </p>
 
   <p>
@@ -14,16 +14,24 @@
   </p>
 
   <br />
-  <img src="docs/preview.png" alt="Mirra Mirror tab showing Demo Mode devices, stream presets, and file dropzone" width="820" />
+  <img src="docs/preview.png" alt="Mirror tab with a selected phone, the Start Mirroring button, quality presets and option switches" width="820" />
 </div>
 
 ## Screenshots
 
 <p align="center">
-  <img src="docs/preview-apps.png" alt="Mirra DeX Apps tab showing launchable Android apps" width="560" />
+  <img src="docs/preview-apps.png" alt="DeX Apps tab with a grid of phone apps" width="590" />
   &nbsp;
-  <img src="docs/preview-phone.png" alt="Mirra Demo Mode phone mirroring window" width="245" />
+  <img src="docs/preview-phone.png" alt="Phone window in demo mode" width="195" />
 </p>
+
+<p align="center">
+  <img src="docs/preview-wireless.png" alt="Wireless tab with a pairing QR code" width="405" />
+  &nbsp;
+  <img src="docs/preview-light.png" alt="Mirror tab in the light theme" width="405" />
+</p>
+
+Mobile Legends mirrored from a phone:
 
 <p align="center">
   <img src="docs/preview-game-lobby.png" alt="Mobile Legends lobby running in Mirra" width="405" />
@@ -31,23 +39,40 @@
   <img src="docs/preview-game.png" alt="Mobile Legends match running in Mirra" width="405" />
 </p>
 
----
-
 ## Why Mirra
 
-Command-line `scrcpy` and `adb` are fast and reliable, but non-technical users still have to type IP addresses, remember pairing ports, and look up package IDs. Mirra wraps both tools into a single desktop window with persistent preferences and zero CLI setup.
+`scrcpy` and `adb` are fast and reliable, but using them means typing IP addresses, remembering pairing ports, and looking up package IDs. Mirra puts both behind one window and remembers your settings, so you never have to open a terminal.
 
-## Capabilities
+## Features
 
-- **Multi-device rail:** Polls USB and Wi-Fi devices every 2 seconds using batched ADB commands (1 shell call per device), showing model, Android version, battery percentage, charging state, and connection transport.
-- **Stream presets, Opus audio, and floating pill capture:** Switch between Performance (720p, 4 Mbps), Balanced (1080p, 8 Mbps), Ultra (1440p, 16 Mbps), or custom resolution, FPS, and bitrate, with **Opus** default audio (`64k-320k`, default `192k`) and `ABOVE_NORMAL` process priority. Includes toggles for Borderless (rounded-corner window with a floating drag pill, 1-click **PNG Screenshot & MP4 Recording** saved directly to PC without conflicting with Android's recorder, and edge resizing), Turn Screen Off, Audio Forwarding, Stay Awake, Always on Top, and native `scrcpy` UHID Gaming Input.
-- **Simplified DeX-style app launcher:** Scans launchable Android apps via `scrcpy --list-apps`, extracts and caches launcher icons from the device APK, and opens each app on the phone's main display in one PC window, which avoids virtual-display decoder errors. Supports Pinned Favorites.
-- **File push and APK install:** Drag files or `.apk` packages onto the dropzone, or pick them with the file dialog. Regular files push to `/sdcard/Download`; `.apk` files install via `adb install -r`.
-- **Wireless handoff and pairing:**
-  - 1-click **Switch to Wi-Fi** (`adb tcpip 5555`, automatic IP lookup, and `adb connect`) with an optional **Auto-Handoff on USB connect** setting.
-  - **QR Code pairing (Android 11+)** backed by a Rust mDNS listener (`_adb-tls-pairing._tcp` and `_adb-tls-connect._tcp`), plus a manual IP and 6-digit code tab when mDNS is blocked.
-- **System tray and process cleanup:** Closing the window minimizes Mirra to the Windows System Tray. Quitting terminates all `scrcpy` child processes started by the app.
-- **Demo mode:** Toggle **Demo mode** in Settings to preview the full interface without a physical phone attached.
+### Mirroring
+
+- Pick a quality preset: Performance (720p, 4 Mbps), Balanced (1080p, 8 Mbps), or Ultra (1440p, 16 Mbps). Custom lets you set the resolution, FPS, and bitrate yourself.
+- Phone audio plays on the PC. It uses Opus at 192k by default, adjustable from 64k to 320k.
+- The borderless window has rounded corners and a corner grip for resizing. A small floating pill moves the window, takes PNG screenshots, and records MP4 video.
+- Screenshots and recordings are saved on the PC, in `D:\Mirra Captures` or in `Pictures\Mirra Captures` if there is no `D:` drive. Recording does not use Android's own screen recorder.
+- You can turn the phone screen off while mirroring, keep the phone awake, or keep the window on top. Gaming input uses the UHID mode built into `scrcpy`.
+
+### Phone apps on the PC
+
+The DeX Apps tab lists the apps on your phone, with their icons where Mirra can read them. Click one to open it in a window on the PC, and pin the ones you use most. Apps run on the phone's main display, which avoids the decoder errors that virtual displays can cause.
+
+### Files and APKs
+
+Drop files on the Mirror tab or choose them from a dialog. APKs are installed on the phone, and everything else goes to `/sdcard/Download`.
+
+### Wi-Fi
+
+- **Switch to Wi-Fi** moves a USB connection to Wi-Fi in one click. Auto-handoff can do it whenever you plug in a phone.
+- On Android 11 or newer you can pair by scanning a QR code. If your network blocks mDNS, enter the IP address and 6-digit code by hand.
+
+### Everything else
+
+- The sidebar shows each USB and Wi-Fi phone with its Android version, battery level, and connection type. It refreshes every 2 seconds.
+- By default, closing the window keeps Mirra in the system tray. Quitting from the tray also stops every `scrcpy` process it started.
+- Demo mode in Settings lets you look around without a phone.
+
+Android does not allow capturing protected screens, so banking apps and view-once photos appear black.
 
 See [CHANGELOG.md](CHANGELOG.md) for recent changes and fixes.
 
@@ -61,7 +86,7 @@ flowchart LR
     Rust --> MDNS["mDNS UDP 224.0.0.251:5353"]
 ```
 
-## Project Layout
+## Project layout
 
 ```text
 ├── .github/                  # Issue templates
@@ -80,50 +105,50 @@ flowchart LR
 
 ## Installation
 
-### Prerequisites
+### Requirements
 
-- **OS:** Windows 10 or Windows 11 (x64) with Microsoft Edge WebView2 (preinstalled on Windows 11)
-- **Android device:** Enable **Developer options** and **USB debugging** (Android 11+ required for Wireless QR pairing)
-- **Build tools (if building from source):** Node.js 20+, Rust (`stable`), and a C/C++ toolchain (`x86_64-pc-windows-gnu` or MSVC)
+- Windows 10 or 11 (x64) with Microsoft Edge WebView2, which Windows 11 already includes
+- An Android phone with **Developer options** and **USB debugging** turned on (QR pairing needs Android 11 or newer)
+- To build from source: Node.js 20+, Rust (`stable`), and a C/C++ toolchain (`x86_64-pc-windows-gnu` or MSVC)
 
-### Option 1: Windows Installer (Recommended)
+### Option 1: Windows installer (recommended)
 
-1. Download **`Mirra_0.1.1_x64-setup.exe`** from the [v0.1.1 Release](https://github.com/alfarisielhakim-beep/mirra/releases/tag/v0.1.1) page (`scrcpy` and `adb` are bundled).
-2. Run the installer and launch **Mirra**.
-3. Connect your Android phone via USB (with **USB debugging** enabled) or pair wirelessly in the **Wireless** tab.
+1. Download `Mirra_0.1.1_x64-setup.exe` from the [v0.1.1 release](https://github.com/alfarisielhakim-beep/mirra/releases/tag/v0.1.1). It includes `scrcpy` and `adb`.
+2. Run the installer and open Mirra.
+3. Connect your phone over USB, or pair it in the **Wireless** tab.
 
-### Option 2: Build and Run from Source
+### Option 2: Build and run from source
 
-1. **Clone the repository:**
+1. Clone the repository:
    ```powershell
    git clone https://github.com/alfarisielhakim-beep/mirra.git
    cd mirra
    ```
-2. **Download `scrcpy` and `adb` binaries** into `src-tauri/resources/scrcpy/` (excluded from Git):
+2. Download `scrcpy` and `adb` into `src-tauri/resources/scrcpy/`, which Git ignores:
    ```powershell
    npm run fetch-scrcpy
    ```
-3. **Install frontend packages:**
+3. Install the frontend packages:
    ```powershell
    npm install
    ```
-4. **Run in development mode:**
+4. Run in development mode:
    ```powershell
    npm run tauri dev
    ```
-5. **Or build the standalone release executable:**
+5. Or build the release executable and installer:
    ```powershell
    npm run tauri build
    ```
-   The compiled binary will be generated at `src-tauri/target/release/mirra.exe` (or inside your configured `CARGO_TARGET_DIR`).
+   The binary ends up at `src-tauri/target/release/mirra.exe`, or in your `CARGO_TARGET_DIR` if you set one.
 
-## Upstream Sources and Attribution
+## Upstream projects
 
-Mirra is licensed under the [Apache License 2.0](LICENSE) and orchestrates the following upstream open-source projects:
+Mirra is licensed under the [Apache License 2.0](LICENSE) and relies on these projects:
 
-- **Screen mirroring & virtual display engine:** [`Genymobile/scrcpy`](https://github.com/Genymobile/scrcpy) by Romain Vimont (Genymobile), licensed under Apache License 2.0. Downloaded directly from official GitHub releases via `scripts/fetch-scrcpy.ps1`.
-- **Device bridge (`adb`):** [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) by Google LLC / AOSP, licensed under Apache License 2.0 (included in the official `scrcpy` Windows release bundle).
-- **Desktop runtime & UI:** [Tauri v2](https://v2.tauri.app), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com), and [Lucide Icons](https://lucide.dev).
+- [`Genymobile/scrcpy`](https://github.com/Genymobile/scrcpy) by Romain Vimont (Genymobile) does the screen mirroring. It is licensed under Apache License 2.0, and `scripts/fetch-scrcpy.ps1` downloads it from the official GitHub releases.
+- [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) by Google LLC / AOSP provides `adb`. It is licensed under Apache License 2.0 and comes with the official `scrcpy` release for Windows.
+- The app itself uses [Tauri v2](https://v2.tauri.app), [React](https://react.dev), [Tailwind CSS](https://tailwindcss.com), and [Lucide Icons](https://lucide.dev).
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full license notices.
 
