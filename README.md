@@ -20,23 +20,20 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/preview-apps.png" alt="DeX Apps tab with a grid of phone apps" width="590" />
-  &nbsp;
-  <img src="docs/preview-phone.png" alt="Phone window in demo mode" width="195" />
+  <img src="docs/preview-apps.png" alt="DeX Apps tab with a grid of phone apps" width="72%" />
+  <img src="docs/preview-phone.png" alt="Phone window in demo mode" width="24%" />
 </p>
 
 <p align="center">
-  <img src="docs/preview-wireless.png" alt="Wireless tab with a pairing QR code" width="405" />
-  &nbsp;
-  <img src="docs/preview-light.png" alt="Mirror tab in the light theme" width="405" />
+  <img src="docs/preview-wireless.png" alt="Wireless tab with a pairing QR code" width="49%" />
+  <img src="docs/preview-light.png" alt="Mirror tab in the light theme" width="49%" />
 </p>
 
 Mobile Legends mirrored from a phone:
 
 <p align="center">
-  <img src="docs/preview-game-lobby.png" alt="Mobile Legends lobby running in Mirra" width="405" />
-  &nbsp;
-  <img src="docs/preview-game.png" alt="Mobile Legends match running in Mirra" width="405" />
+  <img src="docs/preview-game-lobby.png" alt="Mobile Legends lobby running in Mirra" width="49%" />
+  <img src="docs/preview-game.png" alt="Mobile Legends match running in Mirra" width="49%" />
 </p>
 
 ## Why Mirra
