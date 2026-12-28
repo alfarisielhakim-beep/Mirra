@@ -1,7 +1,12 @@
 $ErrorActionPreference = "Stop"
 
-$TargetDir = Join-Path $PSScriptRoot "..\src-tauri\resources\scrcpy"
-$TempDir = Join-Path $PSScriptRoot "..\.tmp-scrcpy"
+# Mirra depends on the flags and output format of this release. Update both values together.
+$Version = "v5.1"
+$Sha256 = "c605b06a5875f54dcceecc499dcee0eca0e3102ecfacf738660c12dbcbdc78d4"
+
+$Root = Split-Path $PSScriptRoot -Parent
+$TargetDir = Join-Path $Root "src-tauri\resources\scrcpy"
+$TempDir = Join-Path $Root ".tmp-scrcpy"
 
 if ((Test-Path (Join-Path $TargetDir "scrcpy.exe")) -and (Test-Path (Join-Path $TargetDir "adb.exe"))) {
     Write-Host "scrcpy and adb already present in $TargetDir"
@@ -9,33 +14,34 @@ if ((Test-Path (Join-Path $TargetDir "scrcpy.exe")) -and (Test-Path (Join-Path $
 }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Write-Host "Fetching latest scrcpy release metadata from GitHub..."
-$release = Invoke-RestMethod -Uri "https://api.github.com/repos/Genymobile/scrcpy/releases/latest"
-$asset = $release.assets | Where-Object { $_.name -match "^scrcpy-win64-v3\..*\.zip$" } | Select-Object -First 1
+$ZipName = "scrcpy-win64-$Version.zip"
+$ZipPath = Join-Path $TempDir $ZipName
 
-if (-not $asset) {
-    $asset = $release.assets | Where-Object { $_.name -match "^scrcpy-win64-.*\.zip$" } | Select-Object -First 1
-}
-
-if (-not $asset) {
-    throw "Could not find scrcpy-win64 zip asset in latest release ($($release.tag_name))."
-}
-
-Write-Host "Downloading $($asset.name) ($($release.tag_name))..."
 New-Item -ItemType Directory -Force -Path $TempDir | Out-Null
-$ZipPath = Join-Path $TempDir $asset.name
-Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $ZipPath
+try {
+    Write-Host "Downloading $ZipName..."
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/Genymobile/scrcpy/releases/download/$Version/$ZipName" -OutFile $ZipPath
 
-Write-Host "Extracting to $TargetDir..."
-Expand-Archive -Path $ZipPath -DestinationPath $TempDir -Force
+    $Actual = (Get-FileHash $ZipPath -Algorithm SHA256).Hash
+    if ($Actual -ne $Sha256) {
+        throw "Checksum mismatch for ${ZipName}: expected $Sha256, got $Actual"
+    }
 
-$ExtractedRoot = Get-ChildItem -Path $TempDir -Directory | Select-Object -First 1
-if (-not $ExtractedRoot) {
-    throw "Unexpected archive layout in $($asset.name)"
+    Write-Host "Extracting to $TargetDir..."
+    Expand-Archive -Path $ZipPath -DestinationPath $TempDir -Force
+
+    $ExtractedRoot = Get-ChildItem -Path $TempDir -Directory | Select-Object -First 1
+    if (-not $ExtractedRoot) {
+        throw "Unexpected archive layout in $ZipName"
+    }
+
+    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+    Copy-Item -Path (Join-Path $ExtractedRoot.FullName "*") -Destination $TargetDir -Recurse -Force
+
+    # scrcpy uses scrcpy.png as its window icon, so this gives mirror windows the Mirra icon.
+    Copy-Item -Path (Join-Path $Root "src-tauri\icons\icon.png") -Destination (Join-Path $TargetDir "scrcpy.png") -Force
 }
-
-New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-Copy-Item -Path (Join-Path $ExtractedRoot.FullName "*") -Destination $TargetDir -Recurse -Force
-
-Remove-Item -Path $TempDir -Recurse -Force
-Write-Host "Done! Bundled $($release.tag_name) into $TargetDir"
+finally {
+    Remove-Item -Path $TempDir -Recurse -Force
+}
+Write-Host "Done! Bundled scrcpy $Version into $TargetDir"

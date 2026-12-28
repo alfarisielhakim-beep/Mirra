@@ -20,7 +20,7 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/preview-apps.png" alt="Mirra DeX Apps tab showing launchable Android apps and display presets" width="560" />
+  <img src="docs/preview-apps.png" alt="Mirra DeX Apps tab showing launchable Android apps" width="560" />
   &nbsp;
   <img src="docs/preview-phone.png" alt="Mirra Demo Mode phone mirroring window" width="245" />
 </p>
@@ -41,7 +41,7 @@ Command-line `scrcpy` and `adb` are fast and reliable, but non-technical users s
 
 - **Multi-device rail:** Polls USB and Wi-Fi devices every 2 seconds using batched ADB commands (1 shell call per device), showing model, Android version, battery percentage, charging state, and connection transport.
 - **Stream presets, Opus audio, and floating pill capture:** Switch between Performance (720p, 4 Mbps), Balanced (1080p, 8 Mbps), Ultra (1440p, 16 Mbps), or custom resolution, FPS, and bitrate, with **Opus** default audio (`64k-320k`, default `192k`) and `ABOVE_NORMAL` process priority. Includes toggles for Borderless (rounded-corner window with a floating drag pill, 1-click **PNG Screenshot & MP4 Recording** saved directly to PC without conflicting with Android's recorder, and edge resizing), Turn Screen Off, Audio Forwarding, Stay Awake, Always on Top, and native `scrcpy` UHID Gaming Input.
-- **Simplified DeX-style app launcher:** Scans launchable Android apps via `scrcpy --list-apps`, extracts and caches launcher icons from the device APK, and launches apps cleanly with Single Window, Clean Display, and Main-Display Compatibility Mode enabled by default to avoid virtual-display decoder errors. Supports Pinned Favorites.
+- **Simplified DeX-style app launcher:** Scans launchable Android apps via `scrcpy --list-apps`, extracts and caches launcher icons from the device APK, and opens each app on the phone's main display in one PC window, which avoids virtual-display decoder errors. Supports Pinned Favorites.
 - **File push and APK install:** Drag files or `.apk` packages onto the dropzone, or pick them with the file dialog. Regular files push to `/sdcard/Download`; `.apk` files install via `adb install -r`.
 - **Wireless handoff and pairing:**
   - 1-click **Switch to Wi-Fi** (`adb tcpip 5555`, automatic IP lookup, and `adb connect`) with an optional **Auto-Handoff on USB connect** setting.
@@ -64,9 +64,9 @@ flowchart LR
 ## Project Layout
 
 ```text
-├── .github/                  # Issue templates & Windows CI workflow
+├── .github/                  # Issue templates
 ├── scripts/
-│   └── fetch-scrcpy.ps1      # Downloads official scrcpy Win64 bundle
+│   └── fetch-scrcpy.ps1      # Downloads the pinned scrcpy 5.1 Win64 bundle and checks its SHA-256
 ├── src/                      # React + TypeScript + Tailwind frontend
 │   ├── components/           # Sidebar, MirrorPanel, AppDrawer, WirelessPanel, Settings
 │   ├── lib/                  # Typed Tauri command & event bindings
@@ -83,7 +83,7 @@ flowchart LR
 ### Prerequisites
 
 - **OS:** Windows 10 or Windows 11 (x64) with Microsoft Edge WebView2 (preinstalled on Windows 11)
-- **Android device:** Enable **Developer options** and **USB debugging** (Android 11+ required for Wireless QR pairing and virtual display app windows)
+- **Android device:** Enable **Developer options** and **USB debugging** (Android 11+ required for Wireless QR pairing)
 - **Build tools (if building from source):** Node.js 20+, Rust (`stable`), and a C/C++ toolchain (`x86_64-pc-windows-gnu` or MSVC)
 
 ### Option 1: Windows Installer (Recommended)
