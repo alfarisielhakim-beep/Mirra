@@ -20,6 +20,8 @@ const DEVICE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn hidden_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
+    // Stopping a recording attaches to a console and leaves Mirra's own stdin handle invalid, so never inherit it.
+    cmd.stdin(Stdio::null());
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -28,7 +30,7 @@ pub fn hidden_command(program: &str) -> Command {
 }
 
 pub fn hidden_command_priority(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = hidden_command(program);
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS);
@@ -52,7 +54,6 @@ fn run_adb_with_timeout(adb_path: &str, args: &[&str], limit: Duration) -> Resul
 pub fn output_with_timeout(cmd: &mut Command, limit: Duration) -> Result<Output, String> {
     let program = cmd.get_program().to_string_lossy().to_string();
     let mut child = cmd
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

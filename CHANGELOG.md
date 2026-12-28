@@ -13,6 +13,7 @@
 
 ### Fixed
 - The Mirror Pill and resize grip hide while the mirror is fullscreen, and no longer pull the window away from a monitor placed above the primary one.
+- Mirrors and DeX Apps could not start after stopping a recording ("The handle is invalid", os error 6) until Mirra was restarted.
 - The Mirror Pill could fail to appear when `scrcpy` opened its window very quickly.
 - A Wi-Fi phone that stops responding no longer freezes the device list.
 - Sending several files now names every file that failed.
