@@ -157,7 +157,7 @@ export function Sidebar({
             <Info className="w-3.5 h-3.5" aria-hidden="true" />
             About
           </span>
-          <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">v0.1.0</span>
+          <span className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">v0.1.1</span>
         </button>
       </div>
     </aside>

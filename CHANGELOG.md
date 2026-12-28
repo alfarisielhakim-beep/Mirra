@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.1 (2026-12-28)
 
 ### Changed
 - New Moonlit look: blue-tinted dark theme with ice-blue accents and a still background scene behind the work area. Light mode uses the same palette.
