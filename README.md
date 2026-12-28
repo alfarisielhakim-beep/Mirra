@@ -47,7 +47,7 @@ Command-line `scrcpy` and `adb` are fast and reliable, but non-technical users s
   - 1-click **Switch to Wi-Fi** (`adb tcpip 5555`, automatic IP lookup, and `adb connect`) with an optional **Auto-Handoff on USB connect** setting.
   - **QR Code pairing (Android 11+)** backed by a Rust mDNS listener (`_adb-tls-pairing._tcp` and `_adb-tls-connect._tcp`), plus a manual IP and 6-digit code tab when mDNS is blocked.
 - **System tray and process cleanup:** Closing the window minimizes Mirra to the Windows System Tray. Quitting terminates all `scrcpy` child processes started by the app.
-- **Demo mode:** Toggle **Demo / Mock Mode** in Settings to preview the full interface without a physical phone attached.
+- **Demo mode:** Toggle **Demo mode** in Settings to preview the full interface without a physical phone attached.
 
 See [CHANGELOG.md](CHANGELOG.md) for recent changes and fixes.
 

@@ -195,7 +195,7 @@ export function App() {
   ];
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-zinc-100 dark:bg-[#09090b] text-zinc-900 dark:text-zinc-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-zinc-100 dark:bg-[#12161c] text-zinc-900 dark:text-zinc-100 overflow-hidden">
       <div className="flex-1 flex min-h-0">
         <Sidebar
           devices={devices}
@@ -207,9 +207,9 @@ export function App() {
           onOpenAbout={() => setAboutOpen(true)}
         />
 
-        <main className="flex-1 flex flex-col min-w-0">
+        <main className="relative flex-1 flex flex-col min-w-0">
           {/* Top Navigation Bar */}
-          <header className="h-14 shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800/80 flex items-center justify-between bg-white/60 dark:bg-[#09090b]">
+          <header className="h-14 shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800/80 flex items-center justify-between bg-white/60 dark:bg-[#171d26]">
             <nav className="flex items-center gap-1">
               {tabs.map((t) => {
                 const active = activeTab === t.id;
@@ -217,7 +217,7 @@ export function App() {
                   <button
                     key={t.id}
                     onClick={() => setActiveTab(t.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                       active
                         ? "bg-zinc-900 text-white dark:bg-zinc-800 dark:text-zinc-100"
                         : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/50"
@@ -229,16 +229,16 @@ export function App() {
                 );
               })}
             </nav>
-
-            {toast && (
-              <div className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 text-white shadow-sm">
-                {toast}
-              </div>
-            )}
           </header>
 
+          {/* Sibling of the scroll area so the scene stays put while content scrolls */}
+          <div
+            aria-hidden="true"
+            className="moonlit-scene pointer-events-none absolute inset-x-0 top-14 bottom-0 hidden dark:block"
+          />
+
           {/* Main Workspace */}
-          <div className="flex-1 overflow-y-auto p-6">
+          <div className="relative flex-1 overflow-y-auto p-6">
             {activeTab === "mirror" && (
               <MirrorPanel
                 device={selectedDevice}
@@ -288,6 +288,18 @@ export function App() {
                 binaryStatus={binaryStatus}
                 onUpdateSettings={handleUpdateSettings}
               />
+            )}
+          </div>
+
+          {/* Always mounted so screen readers announce text that appears inside it */}
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-6"
+          >
+            {toast && (
+              <div className="max-w-md min-w-0 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-600 text-white shadow-lg break-words">
+                {toast}
+              </div>
             )}
           </div>
         </main>

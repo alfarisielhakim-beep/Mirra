@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Changed
+- New Moonlit look: blue-tinted dark theme with ice-blue accents and a still background scene behind the work area. Light mode uses the same palette.
+- New Mirra logo for the app, installer, tray and mirror windows.
+- Simpler interface. Quality is one row of choices, mirror options are a compact switch list, and codecs, audio bitrate and the `scrcpy` folder moved under **Advanced**. DeX Apps tiles show only the icon and name, with the package name on hover.
+- Notifications appear at the bottom of the work area, so long messages no longer squeeze the tabs.
 - Resolution presets now target the shorter side of the phone screen, so 1080p on a 1080x2400 phone streams at full resolution instead of 486x1080. DeX Apps windows and recordings follow the same rule.
 - DeX Apps windows now respect **Turn Screen Off** and **Stay Awake**.
 - Starting Mirra a second time brings the running window to the front instead of opening another copy.

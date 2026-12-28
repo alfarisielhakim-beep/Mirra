@@ -197,7 +197,7 @@ export function AppDrawer({
   if (!device) {
     return (
       <div className="h-full flex flex-col items-center justify-center text-center px-6">
-        <AppWindow className="w-8 h-8 text-zinc-400 mb-3" aria-hidden="true" />
+        <AppWindow className="w-8 h-8 text-zinc-500 dark:text-zinc-400 mb-3" aria-hidden="true" />
         <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
           No device selected
         </h3>
@@ -213,7 +213,7 @@ export function AppDrawer({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[220px]">
           <Search
-            className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2"
+            className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2"
             aria-hidden="true"
           />
           <input
@@ -221,8 +221,8 @@ export function AppDrawer({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Search installed apps"
-            placeholder="Search installed apps or package IDs..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400"
+            placeholder="Search apps"
+            className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400"
           />
         </div>
 
@@ -234,7 +234,7 @@ export function AppDrawer({
             }
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
               filterMode === "pinned"
-                ? "bg-indigo-500/15 border-indigo-500/40 text-indigo-500"
+                ? "bg-indigo-500/15 dark:bg-indigo-950 border-indigo-500/40 text-indigo-600 dark:text-indigo-300"
                 : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
             }`}
           >
@@ -259,7 +259,7 @@ export function AppDrawer({
       </div>
 
       {loadError ? (
-        <div className="p-5 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-600 dark:text-rose-400 flex items-center justify-between gap-3">
+        <div className="p-5 rounded-2xl bg-rose-500/10 dark:bg-[color-mix(in_oklab,var(--color-rose-500)_10%,var(--color-zinc-900))] border border-rose-500/20 text-xs text-rose-600 dark:text-rose-400 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Could not scan apps: {loadError}</span>
@@ -273,17 +273,17 @@ export function AppDrawer({
           </button>
         </div>
       ) : loading && apps.length === 0 ? (
-        <div className="py-14 text-center text-xs text-zinc-500">
+        <div className="py-14 text-center text-xs text-zinc-500 dark:text-zinc-400">
           Scanning launchable apps on {device.model}...
         </div>
       ) : filteredApps.length === 0 ? (
-        <div className="py-14 text-center rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-800 text-xs text-zinc-500">
+        <div className="py-14 text-center text-xs text-zinc-500 dark:text-zinc-400">
           {filterMode === "pinned"
-            ? "No pinned apps yet. Hover an app card and click the pin icon to keep it at the top."
-            : "No matching apps found. Clear the search filter or click Rescan."}
+            ? "No pinned apps yet. Use the pin on an app to keep it at the top."
+            : "No matching apps. Clear the search or rescan."}
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-3">
           {filteredApps.map((appItem) => {
             const isPinned = pinnedApps.includes(appItem.packageName);
             const isLaunching = launchingPkg === appItem.packageName;
@@ -298,17 +298,17 @@ export function AppDrawer({
             return (
               <div
                 key={appItem.packageName}
-                className="group relative p-3.5 rounded-2xl bg-white dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 hover:border-indigo-500/50 transition-all"
+                className="group relative flex rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 hover:border-indigo-500/50 transition-colors"
               >
                 <button
                   type="button"
                   onClick={() => onTogglePin(appItem.packageName)}
                   aria-label={isPinned ? `Unpin ${appItem.name}` : `Pin ${appItem.name}`}
                   title={isPinned ? "Unpin app" : "Pin to top"}
-                  className={`absolute top-2.5 right-2.5 p-1 rounded-lg transition-opacity ${
+                  className={`absolute top-1.5 right-1.5 p-1 rounded-lg transition-opacity ${
                     isPinned
                       ? "text-indigo-500 opacity-100"
-                      : "text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-zinc-200"
+                      : "text-zinc-500 dark:text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-zinc-900 dark:hover:text-zinc-200"
                   }`}
                 >
                   {isPinned ? (
@@ -322,12 +322,13 @@ export function AppDrawer({
                   type="button"
                   onClick={() => handleLaunch(appItem)}
                   disabled={isLaunching}
-                  className="w-full text-left flex items-center gap-3"
+                  title={appItem.packageName}
+                  className="w-full flex flex-col items-center gap-2 px-2 pt-4 pb-3 rounded-2xl text-center"
                 >
                   {realIcon ? (
                     <img
                       src={realIcon}
-                      alt={`${appItem.name} icon`}
+                      alt=""
                       width={40}
                       height={40}
                       className="w-10 h-10 rounded-xl object-cover shrink-0 bg-zinc-100 dark:bg-zinc-800"
@@ -347,14 +348,9 @@ export function AppDrawer({
                       {initials || "A"}
                     </div>
                   )}
-                  <div className="min-w-0 pr-4">
-                    <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                      {isLaunching ? "Opening..." : appItem.name}
-                    </div>
-                    <div className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                      {appItem.packageName}
-                    </div>
-                  </div>
+                  <span className="w-full text-xs font-medium leading-tight line-clamp-2 break-words">
+                    {isLaunching ? "Opening..." : appItem.name}
+                  </span>
                 </button>
               </div>
             );

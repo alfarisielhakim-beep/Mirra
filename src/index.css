@@ -1,5 +1,27 @@
 @import "tailwindcss";
 
+@theme {
+  --color-zinc-50: #f4f9fd;
+  --color-zinc-100: #eaf5fd;
+  --color-zinc-200: #d3e2ee;
+  --color-zinc-300: #bdd3e4;
+  --color-zinc-400: #93adc2;
+  --color-zinc-500: #546f85;
+  --color-zinc-600: #435b70;
+  --color-zinc-700: #304255;
+  --color-zinc-800: #253241;
+  --color-zinc-900: #1b232e;
+  --color-zinc-950: #12161c;
+  --color-indigo-200: #c9e6fd;
+  --color-indigo-300: #9dd2fa;
+  --color-indigo-400: #6fbcf5;
+  --color-indigo-500: #2676b8;
+  --color-indigo-600: #1d64a0;
+  /* Opaque selected state, so text never sits directly on the dark backdrop */
+  --color-indigo-950: #1b2d41;
+  --shadow-glow: 0 0 16px rgb(74 168 255 / 0.25);
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
@@ -23,8 +45,17 @@
   }
 
   :focus-visible {
-    outline: 2px solid #6366f1;
+    outline: 2px solid #1d64a0;
     outline-offset: 2px;
+  }
+
+  .dark :focus-visible {
+    outline-color: #6fbcf5;
+  }
+
+  /* Scoped to controls: on the root it could give the transparent pill and grip a background */
+  .dark :is(input, select) {
+    color-scheme: dark;
   }
 
   ::-webkit-scrollbar {
@@ -37,11 +68,20 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(113, 113, 122, 0.35);
+    background: rgba(147, 173, 194, 0.35);
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(113, 113, 122, 0.55);
+    background: rgba(147, 173, 194, 0.55);
+  }
+}
+
+@layer components {
+  .moonlit-scene {
+    /* 66% keeps both the star and the figure in frame from the minimum to the default window size */
+    background:
+      linear-gradient(rgb(18 22 28 / 0.68), rgb(18 22 28 / 0.68)),
+      url("./assets/moonlit-scene.svg") 66% 50% / cover no-repeat;
   }
 }

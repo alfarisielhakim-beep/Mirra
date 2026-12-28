@@ -45,7 +45,7 @@ export function DemoWindow({
   );
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0b0d12] text-zinc-100 select-none overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#12161c] text-zinc-100 select-none overflow-hidden">
       {/* Android Status Bar (also acts as drag region when borderless) */}
       <div
         data-tauri-drag-region
@@ -80,7 +80,7 @@ export function DemoWindow({
               <h1 className="text-base font-semibold text-zinc-100">
                 {activeApp}
               </h1>
-              <p className="text-[11px] font-mono text-zinc-500">
+              <p className="text-[11px] font-mono text-zinc-400">
                 {packageName ?? `Simulated window on ${deviceName}`}
               </p>
             </div>
@@ -102,7 +102,7 @@ export function DemoWindow({
             <p className="text-sm font-medium text-zinc-200 mt-2">
               {activeApp} (Demo Preview)
             </p>
-            <p className="text-xs text-zinc-500 max-w-xs">
+            <p className="text-xs text-zinc-400 max-w-xs">
               Connect a real Android 11+ device via USB or Wi-Fi to interact with the live app stream.
             </p>
           </div>
@@ -121,7 +121,7 @@ export function DemoWindow({
             </div>
 
             {/* Search Pill */}
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-500">
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-400">
               <Search className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Search apps on {deviceName}...</span>
             </div>
