@@ -12,13 +12,15 @@ export function Switch({ checked, label, onToggle }: SwitchProps) {
       aria-checked={checked}
       aria-label={label}
       onClick={onToggle}
-      className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer ${
-        checked
-          ? "bg-indigo-600 justify-end"
-          : "bg-zinc-300 dark:bg-zinc-700 justify-start"
+      className={`group w-9 h-5 rounded-full p-0.5 flex items-center shrink-0 ${
+        checked ? "bg-indigo-600" : "bg-zinc-300 dark:bg-zinc-700"
       }`}
     >
-      <span className="w-4 h-4 rounded-full bg-white shadow-xs" />
+      <span
+        className={`switch-thumb h-4 w-4 group-active:w-5 rounded-full bg-white shadow-xs ${
+          checked ? "translate-x-4 group-active:translate-x-3" : ""
+        }`}
+      />
     </button>
   );
 }

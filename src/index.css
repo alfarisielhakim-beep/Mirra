@@ -20,6 +20,15 @@
   /* Opaque selected state, so text never sits directly on the dark backdrop */
   --color-indigo-950: #1b2d41;
   --shadow-glow: 0 0 16px rgb(74 168 255 / 0.25);
+  --default-transition-duration: var(--motion);
+  --default-transition-timing-function: var(--ease);
+}
+
+/* Motion tokens. The spring is reserved for indicators and thumbs. */
+:root {
+  --motion: 180ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -83,5 +92,261 @@
     background:
       linear-gradient(rgb(18 22 28 / 0.68), rgb(18 22 28 / 0.68)),
       url("./assets/moonlit-scene.svg") 66% 50% / cover no-repeat;
+  }
+
+  /* Darker tab in the top right corner, with a concave fillet where it meets the top edge */
+  .window-tab {
+    --tab: var(--color-zinc-200);
+    background: var(--tab);
+  }
+
+  .dark .window-tab {
+    --tab: #0d1117;
+  }
+
+  .window-tab::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 100%;
+    width: 10px;
+    height: 10px;
+    background: radial-gradient(circle at 0 100%, transparent 9.5px, var(--tab) 10px);
+  }
+
+  .maximize-glyph .front,
+  .maximize-glyph .back {
+    transform-origin: 3px 13px;
+  }
+
+  .maximize-glyph .back {
+    opacity: 0;
+    translate: -1.5px 1.5px;
+  }
+
+  .maximize-glyph[data-maximized] .front {
+    scale: 0.75;
+  }
+
+  .maximize-glyph[data-maximized] .back {
+    opacity: 1;
+    translate: none;
+  }
+
+  .slider {
+    --track: var(--color-zinc-300);
+    --thumb: var(--color-indigo-600);
+    appearance: none;
+    height: 18px;
+    background: transparent;
+    cursor: pointer;
+    border-radius: 9999px;
+  }
+
+  .dark .slider {
+    --track: var(--color-zinc-700);
+    --thumb: var(--color-indigo-300);
+  }
+
+  .slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: linear-gradient(to right, var(--color-indigo-500) var(--fill), var(--track) var(--fill));
+  }
+
+  .slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5px;
+    border-radius: 7px;
+    background: var(--thumb);
+  }
+
+  /* Scaled, not resized, so the thumb centre does not jump under the pointer */
+  .slider:active:not(:disabled)::-webkit-slider-thumb {
+    scale: 0.45 1.3;
+    border-radius: 5px;
+  }
+
+  .slider:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+/* Closed overlays stay mounted for their exit transition; display none keeps them out of reach */
+[data-closed] {
+  display: none;
+}
+
+/* All movement lives here, so reduced motion turns every bit of it off. Unlayered to beat utilities. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+
+  button,
+  a[href],
+  summary,
+  select {
+    transition-property: color, background-color, border-color, outline-color, opacity, scale, translate, border-radius;
+    transition-duration: var(--motion);
+    transition-timing-function: var(--ease);
+  }
+
+  button:not(:disabled):active,
+  a[href]:active,
+  summary:active,
+  select:not(:disabled):active {
+    scale: 0.97;
+  }
+
+  /* Filled primary buttons */
+  .morph:not(:disabled):hover {
+    border-radius: 18px;
+  }
+
+  .morph:not(:disabled):active {
+    border-radius: 7px;
+  }
+
+  .tile {
+    transition: translate var(--motion) var(--ease), border-radius var(--motion) var(--ease), border-color var(--motion) var(--ease);
+  }
+
+  .tile:hover {
+    translate: 0 -2px;
+    border-radius: 24px;
+  }
+
+  /* Keeps the pointer on a lifted tile, otherwise the bottom edge flickers */
+  .tile:hover::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 -3px 0;
+  }
+
+  .tile:active {
+    border-radius: 12px;
+  }
+
+  .tile-icon {
+    transition: scale var(--motion) var(--ease), border-radius var(--motion) var(--ease);
+  }
+
+  .tile:hover .tile-icon {
+    scale: 1.1;
+    border-radius: 16px;
+  }
+
+  .pop {
+    animation: pop 300ms var(--ease);
+  }
+
+  .indicator {
+    transition: translate var(--motion) var(--spring), width var(--motion) var(--spring);
+  }
+
+  .switch-thumb {
+    transition: translate var(--motion) var(--spring), width var(--motion) var(--ease);
+  }
+
+  .slider::-webkit-slider-thumb {
+    transition: scale var(--motion) var(--spring), border-radius var(--motion) var(--ease);
+  }
+
+  .maximize-glyph :is(.front, .back) {
+    transition: scale var(--motion) var(--ease), translate var(--motion) var(--ease), opacity var(--motion) var(--ease);
+  }
+
+  details::details-content {
+    height: 0;
+    overflow: clip;
+    transition: height var(--motion) var(--ease), content-visibility var(--motion) allow-discrete;
+  }
+
+  details[open]::details-content {
+    height: auto;
+  }
+
+  summary svg {
+    transition: rotate var(--motion) var(--ease);
+  }
+
+  .grow-in {
+    overflow: clip;
+    transition: height var(--motion) var(--ease), opacity var(--motion) var(--ease);
+  }
+
+  @starting-style {
+    .grow-in {
+      height: 0;
+      opacity: 0;
+    }
+  }
+
+  .page-in {
+    animation: page-in var(--motion) var(--ease);
+  }
+
+  /* Enter, and exit when data-closed is set */
+  .appear {
+    transition: opacity var(--motion) var(--ease), translate var(--motion) var(--ease), display var(--motion) allow-discrete;
+  }
+
+  .appear[data-closed] {
+    opacity: 0;
+    translate: 0 8px;
+  }
+
+  @starting-style {
+    .appear {
+      opacity: 0;
+      translate: 0 8px;
+    }
+  }
+
+  .fade {
+    transition: opacity var(--motion) var(--ease), display var(--motion) allow-discrete;
+  }
+
+  .fade[data-closed] {
+    opacity: 0;
+  }
+
+  @starting-style {
+    .fade {
+      opacity: 0;
+    }
+  }
+
+  /* The dialog is centred, so this origin lands on the About button in the bottom left corner */
+  .from-about {
+    transform-origin: calc(50% - 50vw + 40px) calc(50% + 50vh - 30px);
+    transition: scale var(--motion) var(--ease);
+  }
+
+  [data-closed] .from-about {
+    scale: 0.3;
+  }
+
+  @starting-style {
+    .from-about {
+      scale: 0.3;
+    }
+  }
+}
+
+@keyframes pop {
+  50% {
+    scale: 1.45;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
   }
 }

@@ -20,6 +20,7 @@ import {
 import { api } from "../lib/tauri";
 import { Advanced } from "./Advanced";
 import { Segmented } from "./Segmented";
+import { Slider } from "./Slider";
 import { Switch } from "./Switch";
 import type {
   DeviceInfo,
@@ -80,6 +81,8 @@ export function MirrorPanel({
   const [isDragHover, setIsDragHover] = useState(false);
   const [transferBusy, setTransferBusy] = useState(false);
   const [lastTransfer, setLastTransfer] = useState<TransferResult | null>(null);
+  // Only a fresh pick eases open, not every visit to the tab
+  const [pickedCustom, setPickedCustom] = useState(false);
 
   const deviceRef = useRef(device);
   const transferRef = useRef(onTransferFile);
@@ -173,6 +176,7 @@ export function MirrorPanel({
 
   const selectPreset = (preset: QualityPreset) => {
     if (preset === "custom") {
+      setPickedCustom(true);
       onChangeConfig({ ...config, preset: "custom" });
       return;
     }
@@ -216,7 +220,7 @@ export function MirrorPanel({
               type="button"
               onClick={onSwitchToWifi}
               disabled={isSwitchingWifi}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70 disabled:opacity-50"
             >
               <Wifi className="w-3.5 h-3.5" aria-hidden="true" />
               {isSwitchingWifi ? "Switching..." : "Switch to Wi-Fi"}
@@ -226,7 +230,7 @@ export function MirrorPanel({
             type="button"
             onClick={onStartMirror}
             disabled={!isReady || isStarting}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-glow transition-colors disabled:opacity-50"
+            className="morph inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-glow disabled:opacity-50"
           >
             <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
             {isStarting ? "Launching..." : "Start Mirroring"}
@@ -246,62 +250,62 @@ export function MirrorPanel({
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{summarize(config)}</p>
 
         {config.preset === "custom" && (
-          <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-3 gap-4">
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-                Max resolution
-              </label>
-              <select
-                aria-label="Max resolution"
-                value={config.maxSize}
-                onChange={(e) =>
-                  onChangeConfig({ ...config, maxSize: Number(e.target.value) })
-                }
-                className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100"
-              >
-                <option value={0}>Native</option>
-                <option value={720}>720p</option>
-                <option value={1080}>1080p</option>
-                <option value={1440}>1440p</option>
-                <option value={2160}>4K (2160p)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-                Max FPS ({config.maxFps})
-              </label>
-              <input
-                type="range"
-                aria-label="Max FPS"
-                min={30}
-                max={120}
-                step={15}
-                value={config.maxFps}
-                onChange={(e) =>
-                  onChangeConfig({ ...config, maxFps: Number(e.target.value) })
-                }
-                className="w-full accent-indigo-500 dark:accent-indigo-400"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
-                Bitrate ({config.bitrateMbps} Mbps)
-              </label>
-              <input
-                type="range"
-                aria-label="Video bitrate in Mbps"
-                min={2}
-                max={32}
-                step={2}
-                value={config.bitrateMbps}
-                onChange={(e) =>
-                  onChangeConfig({
-                    ...config,
-                    bitrateMbps: Number(e.target.value),
-                  })
-                }
-                className="w-full accent-indigo-500 dark:accent-indigo-400"
-              />
+          <div className={pickedCustom ? "grow-in" : undefined}>
+            <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-3 gap-4">
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  Max resolution
+                </label>
+                <select
+                  aria-label="Max resolution"
+                  value={config.maxSize}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, maxSize: Number(e.target.value) })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value={0}>Native</option>
+                  <option value={720}>720p</option>
+                  <option value={1080}>1080p</option>
+                  <option value={1440}>1440p</option>
+                  <option value={2160}>4K (2160p)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  Max FPS ({config.maxFps})
+                </label>
+                <Slider
+                  aria-label="Max FPS"
+                  min={30}
+                  max={120}
+                  step={15}
+                  value={config.maxFps}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, maxFps: Number(e.target.value) })
+                  }
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mb-1.5">
+                  Bitrate ({config.bitrateMbps} Mbps)
+                </label>
+                <Slider
+                  aria-label="Video bitrate in Mbps"
+                  min={2}
+                  max={32}
+                  step={2}
+                  value={config.bitrateMbps}
+                  onChange={(e) =>
+                    onChangeConfig({
+                      ...config,
+                      bitrateMbps: Number(e.target.value),
+                    })
+                  }
+                  className="w-full"
+                />
+              </div>
             </div>
           </div>
         )}
@@ -355,8 +359,7 @@ export function MirrorPanel({
         </div>
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs">Audio bitrate ({config.audioBitRate ?? 192}k)</span>
-          <input
-            type="range"
+          <Slider
             aria-label="Audio bitrate in kbps"
             min={64}
             max={320}
@@ -369,7 +372,7 @@ export function MirrorPanel({
                 audioBitRate: Number(e.target.value),
               })
             }
-            className="w-40 accent-indigo-500 dark:accent-indigo-400 disabled:opacity-40"
+            className="w-40"
           />
         </div>
       </Advanced>
@@ -397,7 +400,7 @@ export function MirrorPanel({
             type="button"
             onClick={handleBrowseFiles}
             disabled={!isReady || transferBusy}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10 transition-colors disabled:opacity-50"
+            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10 disabled:opacity-50"
           >
             <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
             Choose files
@@ -407,7 +410,7 @@ export function MirrorPanel({
         {lastTransfer && (
           <div
             role="status"
-            className={`mt-2 px-3 py-2 rounded-lg text-xs flex items-center gap-2 ${
+            className={`appear mt-2 px-3 py-2 rounded-lg text-xs flex items-center gap-2 ${
               lastTransfer.success
                 ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                 : "bg-rose-500/10 text-rose-600 dark:text-rose-400"

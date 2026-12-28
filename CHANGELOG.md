@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Short animations for buttons, tabs, switches, sliders, app tiles, the Advanced section and the About dialog. They only run on interaction and follow the Windows animation setting.
+
+### Changed
+- The main window has rounded corners and its own minimize, maximize and close buttons instead of the Windows title bar. Drag it by the top bar.
+
 ## v0.1.1 (2026-12-28)
 
 ### Changed

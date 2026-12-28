@@ -26,7 +26,7 @@ const CARD = "rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 da
 const INPUT =
   "w-full px-3 py-2 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 placeholder:text-zinc-500 dark:placeholder:text-zinc-400";
 const SUBMIT =
-  "mt-auto w-full py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50";
+  "morph mt-auto w-full py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50";
 
 export function WirelessPanel({
   devices,
@@ -179,7 +179,7 @@ export function WirelessPanel({
             <button
               type="button"
               onClick={startQr}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
+              className="morph inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               {qrSession ? "Regenerate QR code" : "Generate QR code"}

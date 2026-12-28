@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppWindow,
   MonitorSmartphone,
@@ -21,6 +21,8 @@ import { WirelessPanel } from "./components/WirelessPanel";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ActiveSessionsBar } from "./components/ActiveSessionsBar";
 import { AboutModal } from "./components/AboutModal";
+import { Indicator } from "./components/Indicator";
+import { ResizeCorners, useMaximized, WindowControls } from "./components/WindowControls";
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
@@ -58,6 +60,10 @@ export function App() {
   const [isSwitchingWifi, setIsSwitchingWifi] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const maximized = useMaximized();
+  // Keeps the text on screen while the toast animates out
+  const lastToast = useRef("");
+  if (toast) lastToast.current = toast;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -195,7 +201,15 @@ export function App() {
   ];
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-zinc-100 dark:bg-[#12161c] text-zinc-900 dark:text-zinc-100 overflow-hidden">
+    <>
+      {/* Outside the frame: its rounded clip would swallow clicks in the corners */}
+      {!maximized && <ResizeCorners />}
+      {/* contain: paint makes this frame clip the fixed About overlay to the corners too */}
+      <div
+        className={`relative h-screen w-screen flex flex-col bg-zinc-100 dark:bg-[#12161c] text-zinc-900 dark:text-zinc-100 overflow-hidden [contain:paint] ${
+          maximized ? "" : "rounded-[18px] border border-zinc-300 dark:border-zinc-400/35"
+        }`}
+      >
       <div className="flex-1 flex min-h-0">
         <Sidebar
           devices={devices}
@@ -209,17 +223,22 @@ export function App() {
 
         <main className="relative flex-1 flex flex-col min-w-0">
           {/* Top Navigation Bar */}
-          <header className="h-14 shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800/80 flex items-center justify-between bg-white/60 dark:bg-[#171d26]">
-            <nav className="flex items-center gap-1">
+          <header
+            data-tauri-drag-region
+            className="h-14 shrink-0 px-6 border-b border-zinc-200 dark:border-zinc-800/80 flex items-center justify-between bg-white/60 dark:bg-[#171d26] select-none"
+          >
+            <nav className="relative flex items-center gap-1">
+              <Indicator className="rounded-lg bg-zinc-900 dark:bg-zinc-800" />
               {tabs.map((t) => {
                 const active = activeTab === t.id;
                 return (
                   <button
                     key={t.id}
                     onClick={() => setActiveTab(t.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    data-active={active || undefined}
+                    className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${
                       active
-                        ? "bg-zinc-900 text-white dark:bg-zinc-800 dark:text-zinc-100"
+                        ? "text-white dark:text-zinc-100"
                         : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/50"
                     }`}
                   >
@@ -238,7 +257,7 @@ export function App() {
           />
 
           {/* Main Workspace */}
-          <div className="relative flex-1 overflow-y-auto p-6">
+          <div key={activeTab} className="page-in relative flex-1 overflow-y-auto p-6">
             {activeTab === "mirror" && (
               <MirrorPanel
                 device={selectedDevice}
@@ -296,9 +315,12 @@ export function App() {
             role="status"
             className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-6"
           >
-            {toast && (
-              <div className="max-w-md min-w-0 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-600 text-white shadow-lg break-words">
-                {toast}
+            {lastToast.current && (
+              <div
+                data-closed={!toast || undefined}
+                className="appear max-w-md min-w-0 px-4 py-2 rounded-lg text-xs font-medium bg-indigo-600 text-white shadow-lg break-words"
+              >
+                {lastToast.current}
               </div>
             )}
           </div>
@@ -316,7 +338,10 @@ export function App() {
         onClose={() => setAboutOpen(false)}
         binaryStatus={binaryStatus}
       />
-    </div>
+
+      <WindowControls maximized={maximized} />
+      </div>
+    </>
   );
 }
 

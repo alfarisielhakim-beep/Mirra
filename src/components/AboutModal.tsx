@@ -19,16 +19,16 @@ export function AboutModal({ open, onClose, binaryStatus }: AboutModalProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+      data-closed={!open || undefined}
+      inert={!open}
+      className="fade fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="about-modal-title"
     >
-      <div className="w-full max-w-md p-5 space-y-3 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+      <div className="from-about w-full max-w-md p-5 space-y-3 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-2xl text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
         <div className="flex items-center gap-3">
           <img src={mirraLogo} alt="" className="w-9 h-9" />
           <div className="flex-1">
@@ -44,7 +44,7 @@ export function AboutModal({ open, onClose, binaryStatus }: AboutModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Close About dialog"
-            className="self-start p-1.5 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            className="self-start p-1.5 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>

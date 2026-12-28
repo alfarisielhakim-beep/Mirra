@@ -88,6 +88,7 @@ export function AppDrawer({
   const [filterMode, setFilterMode] = useState<"all" | "pinned">("all");
   const [launchingPkg, setLaunchingPkg] = useState<string | null>(null);
   const fetchingIconsRef = useRef<Set<string>>(new Set());
+  const [popped, setPopped] = useState<string | null>(null);
 
   const serial = device?.serial ?? null;
   const isReady = device?.state === "device";
@@ -232,7 +233,7 @@ export function AppDrawer({
             onClick={() =>
               setFilterMode(filterMode === "all" ? "pinned" : "all")
             }
-            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border ${
               filterMode === "pinned"
                 ? "bg-indigo-500/15 dark:bg-indigo-950 border-indigo-500/40 text-indigo-600 dark:text-indigo-300"
                 : "bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
@@ -267,7 +268,7 @@ export function AppDrawer({
           <button
             type="button"
             onClick={() => fetchApps(true)}
-            className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-medium shrink-0"
+            className="morph px-3 py-1.5 rounded-lg bg-rose-600 text-white font-medium shrink-0"
           >
             Retry
           </button>
@@ -298,14 +299,18 @@ export function AppDrawer({
             return (
               <div
                 key={appItem.packageName}
-                className="group relative flex rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 hover:border-indigo-500/50 transition-colors"
+                className="tile group relative flex rounded-2xl bg-white dark:bg-zinc-900/90 border border-zinc-200 dark:border-zinc-800 hover:border-indigo-500/50"
               >
                 <button
                   type="button"
-                  onClick={() => onTogglePin(appItem.packageName)}
+                  onClick={() => {
+                    setPopped(appItem.packageName);
+                    onTogglePin(appItem.packageName);
+                  }}
+                  onAnimationEnd={() => setPopped(null)}
                   aria-label={isPinned ? `Unpin ${appItem.name}` : `Pin ${appItem.name}`}
                   title={isPinned ? "Unpin app" : "Pin to top"}
-                  className={`absolute top-1.5 right-1.5 p-1 rounded-lg transition-opacity ${
+                  className={`absolute top-1.5 right-1.5 p-1 rounded-lg ${popped === appItem.packageName ? "pop" : ""} ${
                     isPinned
                       ? "text-indigo-500 opacity-100"
                       : "text-zinc-500 dark:text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-zinc-900 dark:hover:text-zinc-200"
@@ -323,7 +328,7 @@ export function AppDrawer({
                   onClick={() => handleLaunch(appItem)}
                   disabled={isLaunching}
                   title={appItem.packageName}
-                  className="w-full flex flex-col items-center gap-2 px-2 pt-4 pb-3 rounded-2xl text-center"
+                  className="w-full flex flex-col items-center gap-2 px-2 pt-4 pb-3 rounded-[inherit] text-center"
                 >
                   {realIcon ? (
                     <img
@@ -331,17 +336,17 @@ export function AppDrawer({
                       alt=""
                       width={40}
                       height={40}
-                      className="w-10 h-10 rounded-xl object-cover shrink-0 bg-zinc-100 dark:bg-zinc-800"
+                      className="tile-icon w-10 h-10 rounded-xl object-cover shrink-0 bg-zinc-100 dark:bg-zinc-800"
                     />
                   ) : curated ? (
                     <div
-                      className={`w-10 h-10 rounded-xl ${curated.bg} flex items-center justify-center text-white shrink-0`}
+                      className={`tile-icon w-10 h-10 rounded-xl ${curated.bg} flex items-center justify-center text-white shrink-0`}
                     >
                       {curated.icon}
                     </div>
                   ) : (
                     <div
-                      className={`w-10 h-10 rounded-xl ${badgeColor(
+                      className={`tile-icon w-10 h-10 rounded-xl ${badgeColor(
                         appItem.packageName
                       )} flex items-center justify-center text-white text-xs font-bold shrink-0`}
                     >

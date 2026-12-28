@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import mirraLogo from "../assets/mirra-logo.svg";
 import type { DeviceInfo } from "../types/mirra";
+import { Indicator } from "./Indicator";
 
 interface SidebarProps {
   devices: DeviceInfo[];
@@ -32,7 +33,11 @@ export function Sidebar({
   return (
     <aside className="w-64 shrink-0 border-r border-zinc-200 dark:border-zinc-800/80 bg-zinc-50/70 dark:bg-[#171d26] flex flex-col select-none">
       {/* Brand Header */}
-      <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800/80">
+      {/* Children ignore the pointer so every press lands on the drag region itself */}
+      <div
+        data-tauri-drag-region
+        className="h-14 px-4 flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800/80 *:pointer-events-none"
+      >
         <div className="flex items-center gap-2.5">
           <img src={mirraLogo} alt="" className="w-7 h-7 rounded-md shadow-glow" />
           <span className="text-sm font-semibold tracking-tight">Mirra</span>
@@ -55,7 +60,7 @@ export function Sidebar({
           onClick={onRefresh}
           aria-label="Refresh ADB devices"
           title="Refresh ADB devices"
-          className="p-1 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800/80 transition-colors"
+          className="p-1 rounded-md text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-zinc-200/70 dark:hover:bg-zinc-800/80"
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`}
@@ -65,7 +70,8 @@ export function Sidebar({
       </div>
 
       {/* Device List */}
-      <div className="flex-1 overflow-y-auto px-2.5 space-y-1 pb-3">
+      <div className="relative flex-1 overflow-y-auto px-2.5 space-y-1 pb-3">
+        <Indicator className="rounded-xl border border-indigo-500/50 bg-white dark:bg-zinc-900 shadow-glow" />
         {devices.length === 0 ? (
           <div className="px-3 py-6 text-center">
             <Smartphone className="w-6 h-6 mx-auto text-zinc-500 dark:text-zinc-400 mb-2" aria-hidden="true" />
@@ -83,10 +89,9 @@ export function Sidebar({
                 key={device.serial}
                 onClick={() => onSelectDevice(device.serial)}
                 title={device.manufacturer || undefined}
-                className={`w-full text-left px-2.5 py-2 rounded-xl border flex items-start justify-between gap-2 transition-colors ${
-                  isSelected
-                    ? "bg-white dark:bg-zinc-900 border-indigo-500/50 shadow-glow"
-                    : "border-transparent hover:bg-zinc-200/50 dark:hover:bg-zinc-900/60"
+                data-active={isSelected || undefined}
+                className={`relative w-full text-left px-2.5 py-2 rounded-xl border border-transparent flex items-start justify-between gap-2 ${
+                  isSelected ? "" : "hover:bg-zinc-200/50 dark:hover:bg-zinc-900/60"
                 }`}
               >
                 <div className="min-w-0">
@@ -151,7 +156,7 @@ export function Sidebar({
       <div className="p-3 border-t border-zinc-200 dark:border-zinc-800/80">
         <button
           onClick={onOpenAbout}
-          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60 transition-colors cursor-pointer"
+          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60"
         >
           <span className="flex items-center gap-2">
             <Info className="w-3.5 h-3.5" aria-hidden="true" />
