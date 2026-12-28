@@ -1,7 +1,7 @@
-use crate::adb::{hidden_command, hidden_command_priority, max_size_for, run_adb_stdout};
-use crate::models::{
-    AndroidAppInfo, AppSession, MirrorConfig, RecordingToggleResult, VirtualDisplayPreset,
+use crate::adb::{
+    hidden_command, hidden_command_priority, max_size_for, output_with_timeout, run_adb_stdout,
 };
+use crate::models::{AndroidAppInfo, AppSession, MirrorConfig, RecordingToggleResult};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -10,29 +10,66 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
+};
 use uuid::Uuid;
 use zip::ZipArchive;
 
 /// Pulling a larger APK for one icon would saturate Wi-Fi while a mirror is running.
 const MAX_ICON_APK_BYTES: u64 = 100 * 1024 * 1024;
 
+/// Generous because phones with many apps need several seconds to resolve every app name.
+const APP_SCAN_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Space between the pill and the mirror window or the screen edge.
+const PILL_GAP: i32 = 4;
+
 pub struct ManagedProcess {
     pub info: AppSession,
-    pub child: Option<Child>,
-    pub demo_window_label: Option<String>,
-    pub pill_window_label: Option<String>,
-    pub grip_window_label: Option<String>,
-    pub scrcpy_hwnd: Option<isize>,
-    pub scrcpy_pid: Option<u32>,
-    pub aspect_ratio: f64,
-    pub pill_w: i32,
-    pub pill_h: i32,
-    pub grip_h: i32,
-    pub last_synced_rect: Option<(i32, i32, i32, i32)>,
-    pub recording_child: Option<Child>,
-    pub recording_path: Option<String>,
+    child: Option<Child>,
+    demo_window_label: Option<String>,
+    overlays: Option<Overlays>,
+    scrcpy_hwnd: Option<isize>,
+    aspect_ratio: f64,
+    last_synced_box: Option<WindowBox>,
+    recording_child: Option<Child>,
+    recording_path: Option<String>,
+}
+
+impl ManagedProcess {
+    fn new(info: AppSession) -> Self {
+        Self {
+            info,
+            child: None,
+            demo_window_label: None,
+            overlays: None,
+            scrcpy_hwnd: None,
+            aspect_ratio: 0.5,
+            last_synced_box: None,
+            recording_child: None,
+            recording_path: None,
+        }
+    }
+}
+
+/// The pill and resize grip attached to a borderless mirror window.
+#[derive(Clone)]
+struct Overlays {
+    pill: String,
+    grip: Option<String>,
+    pill_w: i32,
+    pill_h: i32,
+    grip_h: i32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct WindowBox {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
 }
 
 #[derive(Clone, Default)]
@@ -79,58 +116,18 @@ impl ScrcpySessionManager {
         };
 
         if is_mock {
-            let win_label = format!("demo-{}", &id[..8]);
-            let screen_off = if config.turn_screen_off { "1" } else { "0" };
             let url = format!(
                 "index.html?demoWindow=mirror&device={}&screenOff={}",
                 url_encode(device_name),
-                screen_off
+                u8::from(config.turn_screen_off)
             );
-            if let Ok(win) = WebviewWindowBuilder::new(app, &win_label, WebviewUrl::App(url.into()))
+            let label = demo_window_label(&id);
+            let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
                 .title(format!("Mirra - {device_name}"))
                 .inner_size(380.0, 760.0)
-                .resizable(true)
                 .decorations(!config.borderless)
-                .always_on_top(config.always_on_top)
-                .build()
-            {
-                let manager = self.clone();
-                let app_h = app.clone();
-                let sid = id.clone();
-                win.on_window_event(move |ev| {
-                    if let WindowEvent::Destroyed = ev {
-                        let mut guard = manager.inner.lock().unwrap();
-                        if guard.remove(&sid).is_some() {
-                            let list: Vec<AppSession> =
-                                guard.values().map(|p| p.info.clone()).collect();
-                            drop(guard);
-                            let _ = app_h.emit("sessions-updated", list);
-                        }
-                    }
-                });
-            }
-
-            self.inner.lock().unwrap().insert(
-                id,
-                ManagedProcess {
-                    info: info.clone(),
-                    child: None,
-                    demo_window_label: Some(win_label),
-                    pill_window_label: None,
-                    grip_window_label: None,
-                    scrcpy_hwnd: None,
-                    scrcpy_pid: None,
-                    aspect_ratio: 0.5,
-                    pill_w: 236,
-                    pill_h: 28,
-                    grip_h: 20,
-                    last_synced_rect: None,
-                    recording_child: None,
-                    recording_path: None,
-                },
-            );
-            let _ = app.emit("sessions-updated", self.list_sessions());
-            return Ok(info);
+                .always_on_top(config.always_on_top);
+            return self.start_demo_session(app, info, label, window);
         }
 
         let allow_audio = config.audio_enabled && !self.has_active_session_for_device(device_serial);
@@ -164,16 +161,10 @@ impl ScrcpySessionManager {
         device_serial: &str,
         device_name: &str,
         app_info: &AndroidAppInfo,
-        display_preset: &VirtualDisplayPreset,
         config: &MirrorConfig,
-        single_dex_window: bool,
-        clean_dex_display: bool,
-        app_compat_mode: bool,
         is_mock: bool,
     ) -> Result<AppSession, String> {
-        if single_dex_window {
-            self.stop_dex_sessions_for_device(app, device_serial);
-        }
+        self.stop_dex_sessions_for_device(app, device_serial);
 
         let id = Uuid::new_v4().to_string();
         let started_at = SystemTime::now()
@@ -193,89 +184,23 @@ impl ScrcpySessionManager {
         };
 
         if is_mock {
-            let win_label = format!("demo-{}", &id[..8]);
-            let (w, h) = match display_preset {
-                VirtualDisplayPreset::Phone => (380.0, 760.0),
-                VirtualDisplayPreset::Tablet => (760.0, 500.0),
-                VirtualDisplayPreset::Desktop => (860.0, 540.0),
-            };
             let url = format!(
                 "index.html?demoWindow=app&appName={}&pkg={}&device={}",
                 url_encode(&app_info.name),
                 url_encode(&app_info.package_name),
                 url_encode(device_name)
             );
-            if let Ok(win) = WebviewWindowBuilder::new(app, &win_label, WebviewUrl::App(url.into()))
+            let label = demo_window_label(&id);
+            let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
                 .title(format!("{} - {device_name}", app_info.name))
-                .inner_size(w, h)
-                .resizable(true)
-                .always_on_top(config.always_on_top)
-                .build()
-            {
-                let manager = self.clone();
-                let app_h = app.clone();
-                let sid = id.clone();
-                win.on_window_event(move |ev| {
-                    if let WindowEvent::Destroyed = ev {
-                        let mut guard = manager.inner.lock().unwrap();
-                        if guard.remove(&sid).is_some() {
-                            let list: Vec<AppSession> =
-                                guard.values().map(|p| p.info.clone()).collect();
-                            drop(guard);
-                            let _ = app_h.emit("sessions-updated", list);
-                        }
-                    }
-                });
-            }
-
-            self.inner.lock().unwrap().insert(
-                id,
-                ManagedProcess {
-                    info: info.clone(),
-                    child: None,
-                    demo_window_label: Some(win_label),
-                    pill_window_label: None,
-                    grip_window_label: None,
-                    scrcpy_hwnd: None,
-                    scrcpy_pid: None,
-                    aspect_ratio: 0.5,
-                    pill_w: 236,
-                    pill_h: 28,
-                    grip_h: 20,
-                    last_synced_rect: None,
-                    recording_child: None,
-                    recording_path: None,
-                },
-            );
-            let _ = app.emit("sessions-updated", self.list_sessions());
-            return Ok(info);
+                .inner_size(860.0, 540.0)
+                .always_on_top(config.always_on_top);
+            return self.start_demo_session(app, info, label, window);
         }
 
         let allow_audio = config.audio_enabled && !self.has_active_session_for_device(device_serial);
 
-        let display_spec = match display_preset {
-            VirtualDisplayPreset::Phone => "720x1560/300",
-            VirtualDisplayPreset::Tablet => "1024x640/180",
-            VirtualDisplayPreset::Desktop => "1280x720/160",
-        };
-
-        let vd_name = if app_compat_mode {
-            None
-        } else {
-            Some(format!("mirra-{}", &id[..8]))
-        };
-
         let mut args = vec!["-s".to_string(), device_serial.to_string()];
-
-        if let Some(ref vd) = vd_name {
-            // scrcpy uses getopt_long optional-arg syntax, so '=' is required.
-            args.push(format!("--new-display={display_spec}"));
-            args.push(format!("--vd-name={vd}"));
-            if clean_dex_display {
-                args.push("--no-vd-system-decorations".to_string());
-            }
-        }
-
         args.push(format!("--start-app={}", app_info.package_name));
         args.push("--window-title".to_string());
         args.push(format!("{} - {device_name}", app_info.name));
@@ -290,6 +215,34 @@ impl ScrcpySessionManager {
             false,
             config.always_on_top,
         )
+    }
+
+    fn start_demo_session(
+        &self,
+        app: &AppHandle,
+        info: AppSession,
+        label: String,
+        window: WebviewWindowBuilder<'_, Wry, AppHandle>,
+    ) -> Result<AppSession, String> {
+        let win = window
+            .build()
+            .map_err(|e| format!("Failed to open the demo window: {e}"))?;
+
+        let mut proc = ManagedProcess::new(info.clone());
+        proc.demo_window_label = Some(label);
+        self.inner.lock().unwrap().insert(info.id.clone(), proc);
+
+        let (manager, app_h, sid) = (self.clone(), app.clone(), info.id.clone());
+        win.on_window_event(move |ev| {
+            if let WindowEvent::Destroyed = ev {
+                let removed = manager.inner.lock().unwrap().remove(&sid);
+                if removed.is_some() {
+                    let _ = app_h.emit("sessions-updated", manager.list_sessions());
+                }
+            }
+        });
+        let _ = app.emit("sessions-updated", self.list_sessions());
+        Ok(info)
     }
 
     fn has_active_session_for_device(&self, device_serial: &str) -> bool {
@@ -334,6 +287,12 @@ impl ScrcpySessionManager {
         let label = info.label.clone();
         let device_name = info.device_name.clone();
 
+        // The window thread gives up when the session is unknown, so register it before starting the thread.
+        let mut proc = ManagedProcess::new(info.clone());
+        proc.child = Some(child);
+        self.inner.lock().unwrap().insert(session_id.clone(), proc);
+        let _ = app.emit("sessions-updated", self.list_sessions());
+
         #[cfg(target_os = "windows")]
         {
             let manager_c = self.clone();
@@ -355,28 +314,7 @@ impl ScrcpySessionManager {
             });
         }
         #[cfg(not(target_os = "windows"))]
-        let _ = (borderless, always_on_top, device_name);
-
-        self.inner.lock().unwrap().insert(
-            session_id.clone(),
-            ManagedProcess {
-                info: info.clone(),
-                child: Some(child),
-                demo_window_label: None,
-                pill_window_label: None,
-                grip_window_label: None,
-                scrcpy_hwnd: None,
-                scrcpy_pid: Some(pid),
-                aspect_ratio: 0.5,
-                pill_w: 236,
-                pill_h: 28,
-                grip_h: 20,
-                last_synced_rect: None,
-                recording_child: None,
-                recording_path: None,
-            },
-        );
-        let _ = app.emit("sessions-updated", self.list_sessions());
+        let _ = (borderless, always_on_top, device_name, pid);
 
         let manager = self.clone();
         let app_handle = app.clone();
@@ -406,22 +344,11 @@ impl ScrcpySessionManager {
                             Ok(Some(status)) => (Some(Ok(status)), None),
                             Err(e) => (Some(Err(e.to_string())), None),
                             Ok(None) => {
-                                let sync = if proc.pill_window_label.is_some() {
-                                    proc.scrcpy_hwnd.map(|h| {
-                                        (
-                                            h,
-                                            proc.scrcpy_pid,
-                                            proc.pill_window_label.clone(),
-                                            proc.grip_window_label.clone(),
-                                            proc.pill_w,
-                                            proc.pill_h,
-                                            proc.grip_h,
-                                            proc.last_synced_rect,
-                                        )
-                                    })
-                                } else {
-                                    None
-                                };
+                                let sync = proc
+                                    .overlays
+                                    .clone()
+                                    .zip(proc.scrcpy_hwnd)
+                                    .map(|(o, hwnd)| (o, hwnd, proc.last_synced_box));
                                 (None, sync)
                             }
                         },
@@ -432,84 +359,36 @@ impl ScrcpySessionManager {
             };
 
             #[cfg(target_os = "windows")]
-            if let Some((hwnd, pid_opt, pill_opt, grip_opt, pill_w, pill_h, grip_h, last_rect)) =
-                overlay_sync
-            {
+            if let Some((overlays, hwnd, last_box)) = overlay_sync {
                 let live_hwnd = if is_window_valid(hwnd) {
                     hwnd
-                } else if let Some(pid) = pid_opt {
+                } else {
                     let found = find_live_scrcpy_hwnd_by_pid(pid);
                     if found != 0 {
-                        {
-                            let mut guard = manager.inner.lock().unwrap();
-                            if let Some(proc) = guard.get_mut(&session_id) {
-                                proc.scrcpy_hwnd = Some(found);
-                            }
+                        if let Some(proc) = manager.inner.lock().unwrap().get_mut(&session_id) {
+                            proc.scrcpy_hwnd = Some(found);
                         }
                         apply_mirra_window_icon(&app_handle, found);
                         apply_rounded_corners(found);
-                        if let Some(ref lbl) = pill_opt {
-                            if let Some(w) = app_handle.get_webview_window(lbl) {
-                                if let Ok(raw) = w.hwnd() {
-                                    set_owner_hwnd(raw.0 as isize, found);
-                                }
-                            }
+                        for overlay in overlays.hwnds(&app_handle) {
+                            set_owner_hwnd(overlay, found);
                         }
-                        if let Some(ref lbl) = grip_opt {
-                            if let Some(w) = app_handle.get_webview_window(lbl) {
-                                if let Ok(raw) = w.hwnd() {
-                                    set_owner_hwnd(raw.0 as isize, found);
-                                }
-                            }
-                        }
-                        found
-                    } else {
-                        0
                     }
-                } else {
-                    0
+                    found
                 };
 
                 if live_hwnd != 0 && is_window_visible_not_iconic(live_hwnd) {
-                    if let Some(ref lbl) = pill_opt {
-                        if let Some(w) = app_handle.get_webview_window(lbl) {
-                            if let Ok(raw) = w.hwnd() {
-                                ensure_window_visible(raw.0 as isize);
-                            }
+                    if let Some(rect) = get_hwnd_rect(live_hwnd) {
+                        let fullscreen = fills_work_area(&rect);
+                        for overlay in overlays.hwnds(&app_handle) {
+                            set_window_visible(overlay, !fullscreen);
                         }
-                    }
-                    if let Some(ref lbl) = grip_opt {
-                        if let Some(w) = app_handle.get_webview_window(lbl) {
-                            if let Ok(raw) = w.hwnd() {
-                                ensure_window_visible(raw.0 as isize);
-                            }
-                        }
-                    }
-                    if let Some(r) = get_hwnd_rect(live_hwnd) {
-                        let w_px = (r.right - r.left).max(180);
-                        let h_px = (r.bottom - r.top).max(240);
-                        let cur = (r.left, r.top, w_px, h_px);
-                        if Some(cur) != last_rect {
-                            if let Some(ref lbl) = pill_opt {
-                                if let Some(w) = app_handle.get_webview_window(lbl) {
-                                    let _ = w.set_position(tauri::PhysicalPosition::new(
-                                        cur.0 + (cur.2 - pill_w) / 2,
-                                        (cur.1 - pill_h - 4).max(4),
-                                    ));
-                                }
-                            }
-                            if let Some(ref lbl) = grip_opt {
-                                if let Some(w) = app_handle.get_webview_window(lbl) {
-                                    let _ = w.set_position(tauri::PhysicalPosition::new(
-                                        cur.0 + cur.2 - 3,
-                                        cur.1 + cur.3 - grip_h + 3,
-                                    ));
-                                }
-                            }
-                            let mut guard = manager.inner.lock().unwrap();
-                            if let Some(proc) = guard.get_mut(&session_id) {
-                                proc.last_synced_rect = Some(cur);
-                                proc.aspect_ratio = cur.2 as f64 / cur.3 as f64;
+                        let current = window_box(&rect);
+                        if !fullscreen && Some(current) != last_box {
+                            overlays.place(&app_handle, current);
+                            if let Some(proc) = manager.inner.lock().unwrap().get_mut(&session_id) {
+                                proc.last_synced_box = Some(current);
+                                proc.aspect_ratio = current.w as f64 / current.h as f64;
                             }
                         }
                     }
@@ -521,23 +400,12 @@ impl ScrcpySessionManager {
             if let Some(status_res) = exit_status {
                 let mut guard = manager.inner.lock().unwrap();
                 if let Some(mut removed) = guard.remove(&session_id) {
-                    let list: Vec<AppSession> = guard.values().map(|p| p.info.clone()).collect();
                     drop(guard);
 
                     if let Some((rec, path)) = take_recording(&mut removed) {
                         finish_and_report_recording(Some(&app_handle), rec, &path);
                     }
-
-                    if let Some(ref pill_label) = removed.pill_window_label {
-                        if let Some(win) = app_handle.get_webview_window(pill_label) {
-                            let _ = win.close();
-                        }
-                    }
-                    if let Some(ref grip_label) = removed.grip_window_label {
-                        if let Some(win) = app_handle.get_webview_window(grip_label) {
-                            let _ = win.close();
-                        }
-                    }
+                    close_windows(&app_handle, &removed);
 
                     if let Ok(status) = status_res {
                         if !status.success() {
@@ -545,12 +413,7 @@ impl ScrcpySessionManager {
                                 if let Some(mut stderr) = child.stderr.take() {
                                     let mut err_buf = String::new();
                                     let _ = stderr.read_to_string(&mut err_buf);
-                                    let msg = err_buf
-                                        .lines()
-                                        .rfind(|l| !l.trim().is_empty())
-                                        .unwrap_or("scrcpy exited unexpectedly")
-                                        .trim()
-                                        .to_string();
+                                    let msg = last_line(&err_buf);
                                     let _ = app_handle
                                         .emit("session-error", format!("{label}: {msg}"));
                                 }
@@ -558,7 +421,7 @@ impl ScrcpySessionManager {
                         }
                     }
 
-                    let _ = app_handle.emit("sessions-updated", list);
+                    let _ = app_handle.emit("sessions-updated", manager.list_sessions());
                 }
                 break;
             }
@@ -567,60 +430,30 @@ impl ScrcpySessionManager {
         Ok(info)
     }
 
-    pub fn resize_mirror_session(
-        &self,
-        app: &AppHandle,
-        session_id: &str,
-        pointer_x: i32,
-        _pointer_y: i32,
-    ) {
+    pub fn resize_mirror_session(&self, app: &AppHandle, session_id: &str, pointer_x: i32) {
         #[cfg(target_os = "windows")]
         {
-            let (scrcpy_hwnd, aspect, pill_label, grip_label, pill_w, pill_h, grip_h) = {
+            let (hwnd, aspect, overlays) = {
                 let guard = self.inner.lock().unwrap();
                 let Some(proc) = guard.get(session_id) else {
                     return;
                 };
-                let Some(hwnd) = proc.scrcpy_hwnd else {
+                let (Some(hwnd), Some(overlays)) = (proc.scrcpy_hwnd, proc.overlays.clone()) else {
                     return;
                 };
-                (
-                    hwnd,
-                    proc.aspect_ratio,
-                    proc.pill_window_label.clone(),
-                    proc.grip_window_label.clone(),
-                    proc.pill_w,
-                    proc.pill_h,
-                    proc.grip_h,
-                )
+                (hwnd, proc.aspect_ratio, overlays)
             };
 
-            let Some(cur) = get_hwnd_rect(scrcpy_hwnd) else {
+            let Some(cur) = get_hwnd_rect(hwnd) else {
                 return;
             };
-            let new_w = (pointer_x - 6 - cur.left).max(220);
-            let new_h = ((new_w as f64 / aspect).round() as i32).max(320);
-            resize_hwnd(scrcpy_hwnd, new_w, new_h);
-
-            if let Some(ref lbl) = pill_label {
-                if let Some(w) = app.get_webview_window(lbl) {
-                    let _ = w.set_position(tauri::PhysicalPosition::new(
-                        cur.left + (new_w - pill_w) / 2,
-                        (cur.top - pill_h - 4).max(4),
-                    ));
-                }
-            }
-            if let Some(ref lbl) = grip_label {
-                if let Some(w) = app.get_webview_window(lbl) {
-                    let _ = w.set_position(tauri::PhysicalPosition::new(
-                        cur.left + new_w - 3,
-                        cur.top + new_h - grip_h + 3,
-                    ));
-                }
-            }
+            let w = (pointer_x - 6 - cur.left).max(220);
+            let h = ((w as f64 / aspect).round() as i32).max(320);
+            resize_hwnd(hwnd, w, h);
+            overlays.place(app, WindowBox { x: cur.left, y: cur.top, w, h });
         }
         #[cfg(not(target_os = "windows"))]
-        let _ = (app, session_id, pointer_x, _pointer_y);
+        let _ = (app, session_id, pointer_x);
     }
 
     pub fn capture_session_screenshot(
@@ -735,37 +568,11 @@ impl ScrcpySessionManager {
     }
 
     pub fn stop_session(&self, app: &AppHandle, session_id: &str) -> Result<(), String> {
-        let removed = {
-            let mut guard = self.inner.lock().unwrap();
-            let proc = guard.remove(session_id);
-            let list: Vec<AppSession> = guard.values().map(|p| p.info.clone()).collect();
-            (proc, list)
-        };
-        if let Some(mut proc) = removed.0 {
-            if let Some((rec, path)) = take_recording(&mut proc) {
-                finish_and_report_recording(Some(app), rec, &path);
-            }
-            if let Some(ref mut child) = proc.child {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            if let Some(ref label) = proc.demo_window_label {
-                if let Some(win) = app.get_webview_window(label) {
-                    let _ = win.close();
-                }
-            }
-            if let Some(ref label) = proc.pill_window_label {
-                if let Some(win) = app.get_webview_window(label) {
-                    let _ = win.close();
-                }
-            }
-            if let Some(ref label) = proc.grip_window_label {
-                if let Some(win) = app.get_webview_window(label) {
-                    let _ = win.close();
-                }
-            }
+        let removed = self.inner.lock().unwrap().remove(session_id);
+        if let Some(proc) = removed {
+            terminate(Some(app), proc);
         }
-        let _ = app.emit("sessions-updated", removed.1);
+        let _ = app.emit("sessions-updated", self.list_sessions());
         Ok(())
     }
 
@@ -774,34 +581,52 @@ impl ScrcpySessionManager {
             let mut guard = self.inner.lock().unwrap();
             guard.drain().map(|(_, p)| p).collect()
         };
-        for mut proc in drained {
-            if let Some((rec, path)) = take_recording(&mut proc) {
-                finish_and_report_recording(app, rec, &path);
-            }
-            if let Some(ref mut child) = proc.child {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-            if let (Some(app_handle), Some(ref label)) = (app, &proc.demo_window_label) {
-                if let Some(win) = app_handle.get_webview_window(label) {
-                    let _ = win.close();
-                }
-            }
-            if let (Some(app_handle), Some(ref label)) = (app, &proc.pill_window_label) {
-                if let Some(win) = app_handle.get_webview_window(label) {
-                    let _ = win.close();
-                }
-            }
-            if let (Some(app_handle), Some(ref label)) = (app, &proc.grip_window_label) {
-                if let Some(win) = app_handle.get_webview_window(label) {
-                    let _ = win.close();
-                }
-            }
+        for proc in drained {
+            terminate(app, proc);
         }
-        if let Some(app_handle) = app {
-            let _ = app_handle.emit("sessions-updated", Vec::<AppSession>::new());
+        if let Some(app) = app {
+            let _ = app.emit("sessions-updated", self.list_sessions());
         }
     }
+}
+
+fn terminate(app: Option<&AppHandle>, mut proc: ManagedProcess) {
+    if let Some((rec, path)) = take_recording(&mut proc) {
+        finish_and_report_recording(app, rec, &path);
+    }
+    if let Some(ref mut child) = proc.child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if let Some(app) = app {
+        close_windows(app, &proc);
+    }
+}
+
+fn close_windows(app: &AppHandle, proc: &ManagedProcess) {
+    let overlays = proc.overlays.as_ref();
+    let labels = [
+        proc.demo_window_label.as_ref(),
+        overlays.map(|o| &o.pill),
+        overlays.and_then(|o| o.grip.as_ref()),
+    ];
+    for label in labels.into_iter().flatten() {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.close();
+        }
+    }
+}
+
+fn demo_window_label(session_id: &str) -> String {
+    format!("demo-{}", &session_id[..8])
+}
+
+fn last_line(text: &str) -> String {
+    text.lines()
+        .rfind(|l| !l.trim().is_empty())
+        .unwrap_or("scrcpy exited unexpectedly")
+        .trim()
+        .to_string()
 }
 
 fn captures_dir() -> Result<PathBuf, String> {
@@ -970,82 +795,75 @@ pub fn list_device_apps(
             AndroidAppInfo {
                 name: "WhatsApp".to_string(),
                 package_name: "com.whatsapp".to_string(),
-                icon_url: None,
             },
             AndroidAppInfo {
                 name: "Spotify".to_string(),
                 package_name: "com.spotify.music".to_string(),
-                icon_url: None,
             },
             AndroidAppInfo {
                 name: "YouTube".to_string(),
                 package_name: "com.google.android.youtube".to_string(),
-                icon_url: None,
             },
             AndroidAppInfo {
                 name: "Chrome".to_string(),
                 package_name: "com.android.chrome".to_string(),
-                icon_url: None,
             },
             AndroidAppInfo {
                 name: "Telegram".to_string(),
                 package_name: "org.telegram.messenger".to_string(),
-                icon_url: None,
             },
             AndroidAppInfo {
                 name: "Discord".to_string(),
                 package_name: "com.discord".to_string(),
-                icon_url: None,
             },
             AndroidAppInfo {
                 name: "Instagram".to_string(),
                 package_name: "com.instagram.android".to_string(),
-                icon_url: None,
             },
             AndroidAppInfo {
                 name: "Files".to_string(),
                 package_name: "com.google.android.apps.nbu.files".to_string(),
-                icon_url: None,
             },
         ]);
     }
 
-    let output = hidden_command(scrcpy_path)
-        .args(["-s", serial, "--list-apps"])
-        .output()
-        .map_err(|e| format!("Failed to run scrcpy --list-apps: {e}"))?;
+    let output = output_with_timeout(
+        hidden_command(scrcpy_path).args(["-s", serial, "--list-apps"]),
+        APP_SCAN_TIMEOUT,
+    )?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let apps = parse_app_list(&format!("{}\n{stderr}", String::from_utf8_lossy(&output.stdout)));
+    if apps.is_empty() && !output.status.success() {
+        return Err(last_line(&stderr));
+    }
+    Ok(apps)
+}
 
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-
+fn parse_app_list(text: &str) -> Vec<AndroidAppInfo> {
+    let is_package = |s: &str| s.contains('.') && !s.contains(':') && !s.contains(char::is_whitespace);
     let mut apps = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        let clean = trimmed
-            .strip_prefix('*')
-            .or_else(|| trimmed.strip_prefix('-'))
-            .map(|s| s.trim());
-
-        if let Some(rest) = clean {
-            if let Some(last_space) = rest.rfind(char::is_whitespace) {
-                let name = rest[..last_space].trim();
-                let pkg = rest[last_space..].trim();
-                if !name.is_empty() && pkg.contains('.') && !pkg.contains(':') {
-                    apps.push(AndroidAppInfo {
-                        name: name.to_string(),
-                        package_name: pkg.to_string(),
-                        icon_url: None,
-                    });
-                }
-            }
+    let mut lines = text.lines().map(str::trim).peekable();
+    while let Some(line) = lines.next() {
+        let Some(entry) = line.strip_prefix(['*', '-']).map(str::trim) else {
+            continue;
+        };
+        // scrcpy moves the package to its own line when the app name does not fit the column.
+        let (name, package) = match entry.rsplit_once(char::is_whitespace) {
+            Some((name, package)) if is_package(package) => (name.trim(), package),
+            _ => match lines.next_if(|next| is_package(next)) {
+                Some(package) => (entry, package),
+                None => continue,
+            },
+        };
+        if !name.is_empty() {
+            apps.push(AndroidAppInfo {
+                name: name.to_string(),
+                package_name: package.to_string(),
+            });
         }
     }
-
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(apps)
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    apps
 }
 
 fn icon_cache_dir(app: &AppHandle) -> PathBuf {
@@ -1297,7 +1115,8 @@ fn apply_rounded_corners(hwnd: isize) {
 }
 
 #[cfg(target_os = "windows")]
-fn ensure_window_visible(hwnd: isize) {
+fn set_window_visible(hwnd: isize, visible: bool) {
+    const SW_HIDE: i32 = 0;
     const SW_SHOWNOACTIVATE: i32 = 4;
     #[link(name = "user32")]
     extern "system" {
@@ -1305,8 +1124,112 @@ fn ensure_window_visible(hwnd: isize) {
         fn ShowWindow(h_wnd: isize, n_cmd_show: i32) -> i32;
     }
     unsafe {
-        if IsWindowVisible(hwnd) == 0 {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        if (IsWindowVisible(hwnd) != 0) != visible {
+            let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+    }
+}
+
+/// Usable area (without the taskbar) of the monitor nearest to a point.
+#[cfg(target_os = "windows")]
+fn work_area_at(x: i32, y: i32) -> Option<WinRect> {
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: WinRect,
+        work: WinRect,
+        flags: u32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn MonitorFromPoint(pt: Point, dw_flags: u32) -> isize;
+        fn GetMonitorInfoW(h_monitor: isize, lpmi: *mut MonitorInfo) -> i32;
+    }
+    let empty = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut info = MonitorInfo {
+        size: std::mem::size_of::<MonitorInfo>() as u32,
+        monitor: empty,
+        work: empty,
+        flags: 0,
+    };
+    unsafe {
+        let monitor = MonitorFromPoint(Point { x, y }, MONITOR_DEFAULTTONEAREST);
+        (GetMonitorInfoW(monitor, &mut info) != 0).then_some(info.work)
+    }
+}
+
+/// True for fullscreen and maximized windows, where the overlays would cover or push the video.
+#[cfg(target_os = "windows")]
+fn fills_work_area(win: &WinRect) -> bool {
+    work_area_at((win.left + win.right) / 2, (win.top + win.bottom) / 2)
+        .is_some_and(|area| covers(win, &area))
+}
+
+#[cfg(target_os = "windows")]
+fn covers(win: &WinRect, area: &WinRect) -> bool {
+    win.left <= area.left
+        && win.top <= area.top
+        && win.right >= area.right
+        && win.bottom >= area.bottom
+}
+
+#[cfg(target_os = "windows")]
+fn window_box(rect: &WinRect) -> WindowBox {
+    WindowBox {
+        x: rect.left,
+        y: rect.top,
+        w: (rect.right - rect.left).max(180),
+        h: (rect.bottom - rect.top).max(240),
+    }
+}
+
+/// Keeps the pill on screen. `area_top` is negative on a monitor placed above the primary one.
+fn pill_top(window_top: i32, pill_h: i32, area_top: i32) -> i32 {
+    (window_top - pill_h - PILL_GAP).max(area_top + PILL_GAP)
+}
+
+#[cfg(target_os = "windows")]
+impl Overlays {
+    fn hwnds(&self, app: &AppHandle) -> Vec<isize> {
+        [Some(&self.pill), self.grip.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|label| app.get_webview_window(label)?.hwnd().ok())
+            .map(|hwnd| hwnd.0 as isize)
+            .collect()
+    }
+
+    fn pill_position(&self, win: WindowBox) -> (i32, i32) {
+        // Look up the monitor where the pill would land, not the one holding most of the window.
+        let center_x = win.x + win.w / 2;
+        let center_y = win.y - PILL_GAP - self.pill_h / 2;
+        let area_top = work_area_at(center_x, center_y).map_or(0, |area| area.top);
+        (
+            win.x + (win.w - self.pill_w) / 2,
+            pill_top(win.y, self.pill_h, area_top),
+        )
+    }
+
+    fn place(&self, app: &AppHandle, win: WindowBox) {
+        if let Some(pill) = app.get_webview_window(&self.pill) {
+            let (x, y) = self.pill_position(win);
+            let _ = pill.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        self.place_grip(app, win);
+    }
+
+    fn place_grip(&self, app: &AppHandle, win: WindowBox) {
+        if let Some(grip) = self.grip.as_ref().and_then(|label| app.get_webview_window(label)) {
+            let _ = grip.set_position(tauri::PhysicalPosition::new(
+                win.x + win.w - 3,
+                win.y + win.h - self.grip_h + 3,
+            ));
         }
     }
 }
@@ -1561,27 +1484,6 @@ fn setup_borderless_window_and_pill(
         let pill_size = win
             .outer_size()
             .unwrap_or(tauri::PhysicalSize::new(236, 28));
-        let scrcpy_w = (rect.right - rect.left).max(180);
-        let scrcpy_h = (rect.bottom - rect.top).max(240);
-        let aspect = scrcpy_w as f64 / scrcpy_h as f64;
-        let pill_w = pill_size.width as i32;
-        let pill_h = pill_size.height as i32;
-        let pill_x = rect.left + (scrcpy_w - pill_w) / 2;
-        let pill_y = (rect.top - pill_h - 4).max(4);
-        let _ = win.set_position(tauri::PhysicalPosition::new(pill_x, pill_y));
-
-        // If the pill was clamped to the top of the screen, align scrcpy right below it.
-        let initial_top = if rect.top < pill_h + 8 {
-            let aligned_y = pill_y + pill_h + 4;
-            move_hwnd(scrcpy_hwnd, rect.left, aligned_y);
-            aligned_y
-        } else {
-            rect.top
-        };
-
-        if let Ok(raw) = win.hwnd() {
-            set_owner_hwnd(raw.0 as isize, scrcpy_hwnd);
-        }
 
         let grip_label = format!("mirror-resize-{}", &session_id[..8]);
         let grip_url = format!(
@@ -1603,24 +1505,33 @@ fn setup_borderless_window_and_pill(
         .always_on_top(always_on_top)
         .build()
         .ok();
-
-        let grip_size = grip_win
-            .as_ref()
-            .and_then(|g| g.outer_size().ok())
-            .unwrap_or(tauri::PhysicalSize::new(20, 20));
-        let grip_h = grip_size.height as i32;
-        if let Some(ref g) = grip_win {
-            stop_session_on_user_close(g, &app_h, &manager, &session_id);
-            if let Ok(raw) = g.hwnd() {
-                set_owner_hwnd(raw.0 as isize, scrcpy_hwnd);
-            }
-            let _ = g.set_position(tauri::PhysicalPosition::new(
-                rect.left + scrcpy_w - 3,
-                initial_top + scrcpy_h - grip_h + 3,
-            ));
+        if let Some(ref grip) = grip_win {
+            stop_session_on_user_close(grip, &app_h, &manager, &session_id);
         }
 
-        let grip_for_pill = grip_win.clone();
+        let overlays = Overlays {
+            pill: pill_label,
+            grip: grip_win.as_ref().map(|_| grip_label),
+            pill_w: pill_size.width as i32,
+            pill_h: pill_size.height as i32,
+            grip_h: grip_win
+                .as_ref()
+                .and_then(|g| g.outer_size().ok())
+                .map_or(20, |size| size.height as i32),
+        };
+        for overlay in overlays.hwnds(&app_h) {
+            set_owner_hwnd(overlay, scrcpy_hwnd);
+        }
+
+        // When the pill had to stay on screen, move scrcpy right below it.
+        let mut mirror_box = window_box(&rect);
+        mirror_box.y = overlays.pill_position(mirror_box).1 + overlays.pill_h + PILL_GAP;
+        if mirror_box.y != rect.top {
+            move_hwnd(scrcpy_hwnd, mirror_box.x, mirror_box.y);
+        }
+        overlays.place(&app_h, mirror_box);
+
+        let (app_ev, overlays_ev) = (app_h.clone(), overlays.clone());
         win.on_window_event(move |ev| {
             if let WindowEvent::Moved(pos) = ev {
                 let active_hwnd = if is_window_valid(scrcpy_hwnd) {
@@ -1628,40 +1539,23 @@ fn setup_borderless_window_and_pill(
                 } else {
                     find_live_scrcpy_hwnd_by_pid(target_pid)
                 };
-                if active_hwnd == 0 {
+                let Some(live) = get_hwnd_rect(active_hwnd).filter(|r| !fills_work_area(r)) else {
                     return;
-                }
-                let live_rect = get_hwnd_rect(active_hwnd);
-                let live_w = live_rect
-                    .map(|r| (r.right - r.left).max(180))
-                    .unwrap_or(scrcpy_w);
-                let live_h = live_rect
-                    .map(|r| (r.bottom - r.top).max(240))
-                    .unwrap_or(scrcpy_h);
-                let target_x = pos.x - (live_w - pill_w) / 2;
-                let target_y = pos.y + pill_h + 4;
-                move_hwnd(active_hwnd, target_x, target_y);
-                if let Some(ref g) = grip_for_pill {
-                    let _ = g.set_position(tauri::PhysicalPosition::new(
-                        target_x + live_w - 3,
-                        target_y + live_h - grip_h + 3,
-                    ));
-                }
+                };
+                let mut target = window_box(&live);
+                target.x = pos.x - (target.w - overlays_ev.pill_w) / 2;
+                target.y = pos.y + overlays_ev.pill_h + PILL_GAP;
+                move_hwnd(active_hwnd, target.x, target.y);
+                overlays_ev.place_grip(&app_ev, target);
             }
         });
 
         let mut guard = manager.inner.lock().unwrap();
         if let Some(proc) = guard.get_mut(&session_id) {
-            proc.pill_window_label = Some(pill_label);
             proc.scrcpy_hwnd = Some(scrcpy_hwnd);
-            proc.aspect_ratio = aspect;
-            proc.pill_w = pill_w;
-            proc.pill_h = pill_h;
-            proc.grip_h = grip_h;
-            proc.last_synced_rect = Some((rect.left, initial_top, scrcpy_w, scrcpy_h));
-            if grip_win.is_some() {
-                proc.grip_window_label = Some(grip_label);
-            }
+            proc.aspect_ratio = mirror_box.w as f64 / mirror_box.h as f64;
+            proc.last_synced_box = Some(mirror_box);
+            proc.overlays = Some(overlays);
         } else {
             let _ = win.close();
             if let Some(g) = grip_win {
@@ -1716,5 +1610,54 @@ fn push_common_args(args: &mut Vec<String>, config: &MirrorConfig, allow_audio: 
     if config.gaming_input {
         args.push("--keyboard=uhid".to_string());
         args.push("--gamepad=uhid".to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_list_handles_long_names_and_noise() {
+        let out = "scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\n\
+                   INFO: ADB device found:\n\
+                   INFO:     -->   (usb)  R5CT   device  SM_S911B\n\
+                   [server] INFO: List of apps:\n    \
+                   * Settings                       com.android.settings\n    \
+                   - Mobile Legends: Bang Bang      com.mobile.legends\n    \
+                   - A Very Long Application Name Here\n        \
+                                                    com.example.longname\n    \
+                   - NoPackageHere\n";
+        let apps: Vec<_> = parse_app_list(out)
+            .into_iter()
+            .map(|a| (a.name, a.package_name))
+            .collect();
+        let expected = [
+            ("A Very Long Application Name Here", "com.example.longname"),
+            ("Mobile Legends: Bang Bang", "com.mobile.legends"),
+            ("Settings", "com.android.settings"),
+        ]
+        .map(|(name, package)| (name.to_string(), package.to_string()));
+        assert_eq!(apps, expected);
+    }
+
+    #[test]
+    fn pill_stays_on_the_monitor_it_belongs_to() {
+        assert_eq!(pill_top(200, 28, 0), 168);
+        assert_eq!(pill_top(0, 28, 0), 4);
+        assert_eq!(pill_top(-900, 28, -1080), -932);
+        assert_eq!(pill_top(-1080, 28, -1080), -1076);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_windows_covering_the_work_area_count_as_fullscreen() {
+        let rect = |left, top, right, bottom| WinRect { left, top, right, bottom };
+        let area = rect(0, 0, 1920, 1040);
+        assert!(covers(&rect(0, 0, 1920, 1080), &area));
+        assert!(covers(&rect(0, 0, 1920, 1040), &area));
+        assert!(!covers(&rect(700, 0, 1180, 1080), &area));
+        assert!(!covers(&rect(100, 0, 2020, 1080), &area));
+        assert!(work_area_at(0, 0).is_some_and(|a| a.right > a.left && a.bottom > a.top));
     }
 }

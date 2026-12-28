@@ -12,7 +12,6 @@ import type {
   RecordingEnded,
   RecordingToggleResult,
   TransferResult,
-  VirtualDisplayPreset,
 } from "../types/mirra";
 
 export const api = {
@@ -32,17 +31,13 @@ export const api = {
     deviceSerial: string;
     deviceName: string;
     appInfo: AndroidAppInfo;
-    displayPreset: VirtualDisplayPreset;
     mirrorConfig: MirrorConfig;
-    singleDexWindow: boolean;
-    cleanDexDisplay: boolean;
-    appCompatMode: boolean;
     isMock: boolean;
   }) => invoke<AppSession>("start_app_window", params),
   stopSession: (sessionId: string) =>
     invoke<void>("stop_session", { sessionId }),
-  resizeMirrorSession: (sessionId: string, pointerX: number, pointerY: number) =>
-    invoke<void>("resize_mirror_session", { sessionId, pointerX, pointerY }),
+  resizeMirrorSession: (sessionId: string, pointerX: number) =>
+    invoke<void>("resize_mirror_session", { sessionId, pointerX }),
   stopAllSessions: () => invoke<void>("stop_all_sessions"),
   captureSessionScreenshot: (sessionId: string) =>
     invoke<string>("capture_session_screenshot", { sessionId }),
@@ -78,8 +73,6 @@ export const events = {
     listen<DeviceInfo[]>("devices-updated", (e) => cb(e.payload)),
   onSessionsUpdated: (cb: (sessions: AppSession[]) => void): Promise<UnlistenFn> =>
     listen<AppSession[]>("sessions-updated", (e) => cb(e.payload)),
-  onSettingsUpdated: (cb: (settings: AppSettings) => void): Promise<UnlistenFn> =>
-    listen<AppSettings>("settings-updated", (e) => cb(e.payload)),
   onAutoHandoff: (cb: (target: string) => void): Promise<UnlistenFn> =>
     listen<string>("auto-handoff-complete", (e) => cb(e.payload)),
   onQrPairingStatus: (

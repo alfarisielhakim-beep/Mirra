@@ -30,8 +30,6 @@ export interface MirrorConfig {
   audioBitRate: number;
 }
 
-export type VirtualDisplayPreset = "phone" | "tablet" | "desktop";
-
 export interface AppSession {
   id: string;
   deviceSerial: string;
@@ -49,12 +47,8 @@ export interface AppSettings {
   autoHandoffWifi: boolean;
   customScrcpyDir: string | null;
   mirrorDefaults: MirrorConfig;
-  virtualDisplayPreset: VirtualDisplayPreset;
   pinnedApps: string[];
   minimizeToTray: boolean;
-  singleDexWindow: boolean;
-  cleanDexDisplay: boolean;
-  appCompatMode: boolean;
 }
 
 export interface TransferResult {
@@ -77,7 +71,6 @@ export interface RecordingEnded {
 export interface AndroidAppInfo {
   name: string;
   packageName: string;
-  iconUrl?: string | null;
 }
 
 export interface BinaryStatus {

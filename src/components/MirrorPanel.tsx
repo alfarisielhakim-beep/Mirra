@@ -84,31 +84,37 @@ export function MirrorPanel({
 
   const processPaths = async (paths: string[]) => {
     if (!paths.length || !deviceRef.current) return;
+    // Keep the whole batch on this device even if the user selects another one meanwhile.
+    const transfer = transferRef.current;
+    const failures: string[] = [];
+    let last: TransferResult | null = null;
     setTransferBusy(true);
-    try {
-      let lastRes: TransferResult | null = null;
-      for (const p of paths) {
-        lastRes = await transferRef.current(p);
+    for (const p of paths) {
+      const name = p.split(/[\\/]/).pop() ?? p;
+      try {
+        last = await transfer(p);
+        if (!last.success) failures.push(`${name}: ${last.message}`);
+      } catch (err) {
+        failures.push(`${name}: ${String(err)}`);
       }
-      if (lastRes) {
-        setLastTransfer(
-          paths.length > 1 && lastRes.success
-            ? {
-                ...lastRes,
-                message: `Transferred ${paths.length} items (last: ${lastRes.filename})`,
-              }
-            : lastRes
-        );
-      }
-    } catch (err) {
+    }
+    setTransferBusy(false);
+
+    if (failures.length > 0) {
+      const summary =
+        paths.length > 1 ? `${failures.length} of ${paths.length} items failed. ` : "";
       setLastTransfer({
         success: false,
         kind: "file",
         filename: "",
-        message: String(err),
+        message: summary + failures.join("; "),
       });
-    } finally {
-      setTransferBusy(false);
+    } else if (last) {
+      setLastTransfer(
+        paths.length > 1
+          ? { ...last, message: `Transferred ${paths.length} items` }
+          : last
+      );
     }
   };
 
@@ -279,6 +285,7 @@ export function MirrorPanel({
                 Max Resolution
               </label>
               <select
+                aria-label="Max resolution"
                 value={config.maxSize}
                 onChange={(e) =>
                   onChangeConfig({ ...config, maxSize: Number(e.target.value) })
@@ -298,6 +305,7 @@ export function MirrorPanel({
               </label>
               <input
                 type="range"
+                aria-label="Max FPS"
                 min={30}
                 max={120}
                 step={15}
@@ -314,6 +322,7 @@ export function MirrorPanel({
               </label>
               <input
                 type="range"
+                aria-label="Video bitrate in Mbps"
                 min={2}
                 max={32}
                 step={2}
@@ -386,6 +395,7 @@ export function MirrorPanel({
             </label>
             <input
               type="range"
+              aria-label="Audio bitrate in kbps"
               min={64}
               max={320}
               step={32}
@@ -520,7 +530,7 @@ export function MirrorPanel({
             ) : (
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className="truncate">{lastTransfer.message}</span>
+            <span className="min-w-0 break-words">{lastTransfer.message}</span>
           </div>
         )}
       </div>
@@ -543,6 +553,9 @@ function ToggleCard({
 }) {
   return (
     <button
+      type="button"
+      role="switch"
+      aria-checked={active}
       onClick={onClick}
       className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
         active

@@ -1,6 +1,9 @@
 use crate::models::{DeviceInfo, DeviceTransport, TransferResult};
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -9,6 +12,11 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 #[cfg(windows)]
 const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x00008000;
+
+/// One unreachable Wi-Fi phone must not hold up the whole device list.
+const DEVICE_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longer because the first `adb devices` also starts the adb server.
+const DEVICE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn hidden_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
@@ -33,7 +41,55 @@ pub fn run_adb_stdout(adb_path: &str, args: &[&str]) -> Result<String, String> {
         .args(args)
         .output()
         .map_err(|e| format!("Failed to execute adb ({adb_path}): {e}"))?;
+    text_or_error(output)
+}
 
+fn run_adb_with_timeout(adb_path: &str, args: &[&str], limit: Duration) -> Result<String, String> {
+    text_or_error(output_with_timeout(hidden_command(adb_path).args(args), limit)?)
+}
+
+/// Like `Command::output`, but kills the process once `limit` has passed.
+pub fn output_with_timeout(cmd: &mut Command, limit: Duration) -> Result<Output, String> {
+    let program = cmd.get_program().to_string_lossy().to_string();
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to start {program}: {e}"))?;
+    let stdout = read_in_background(child.stdout.take());
+    let stderr = read_in_background(child.stderr.take());
+
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} did not respond within {}s", limit.as_secs()));
+            }
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+fn read_in_background<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
+fn text_or_error(output: Output) -> Result<String, String> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     } else {
@@ -93,7 +149,7 @@ pub fn max_size_for(adb_path: &str, serial: &str, short_side_target: u32) -> u32
     if short_side_target == 0 {
         return 0;
     }
-    run_adb_stdout(adb_path, &["-s", serial, "shell", "wm", "size"])
+    run_adb_with_timeout(adb_path, &["-s", serial, "shell", "wm", "size"], DEVICE_QUERY_TIMEOUT)
         .ok()
         .and_then(|out| parse_wm_size(&out))
         .map(|size| long_side_limit(short_side_target, size))
@@ -132,7 +188,9 @@ fn fetch_batched_device_props(
         "getprop ro.product.manufacturer; echo __SEP__; getprop ro.product.model; echo __SEP__; getprop ro.build.version.release; echo __SEP__; dumpsys battery"
     };
 
-    let Ok(raw) = run_adb_stdout(adb_path, &["-s", serial, "shell", script]) else {
+    let Ok(raw) =
+        run_adb_with_timeout(adb_path, &["-s", serial, "shell", script], DEVICE_QUERY_TIMEOUT)
+    else {
         return BatchedDeviceProps {
             manufacturer: String::new(),
             model: String::new(),
@@ -205,7 +263,7 @@ pub fn poll_devices(adb_path: &str, mock_mode: bool) -> Result<Vec<DeviceInfo>, 
         devices.extend(mock_devices());
     }
 
-    let raw = match run_adb_stdout(adb_path, &["devices", "-l"]) {
+    let raw = match run_adb_with_timeout(adb_path, &["devices", "-l"], DEVICE_LIST_TIMEOUT) {
         Ok(out) => out,
         Err(e) => {
             if mock_mode {
@@ -361,7 +419,7 @@ pub fn switch_to_wifi(adb_path: &str, serial: &str) -> Result<String, String> {
     let mut last_err = String::new();
     // adbd restarts after `tcpip`; slower phones need more than one second before they accept a connection.
     for _ in 0..3 {
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::thread::sleep(Duration::from_secs(1));
         match connect_device(adb_path, &target) {
             Ok(_) => return Ok(target),
             Err(e) => last_err = e,
@@ -424,6 +482,32 @@ mod tests {
         assert_eq!(long_side_limit(720, (2560, 1600)), 1152);
         assert_eq!(long_side_limit(1080, (1080, 2400)), 0);
         assert_eq!(long_side_limit(0, (1080, 2400)), 0);
+    }
+
+    #[test]
+    fn battery_level_and_charging_state() {
+        let dump = "  AC powered: false\r\n  USB powered: true\r\n  level: 86\r\n  scale: 100";
+        assert_eq!(parse_battery_section(dump), (Some(86), true));
+        assert_eq!(parse_battery_section("  USB powered: false\n  level: 7"), (Some(7), false));
+        assert_eq!(parse_battery_section(""), (None, false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn slow_process_is_killed_at_the_limit() {
+        let started = Instant::now();
+        let slow = output_with_timeout(
+            hidden_command("ping").args(["-n", "20", "127.0.0.1"]),
+            Duration::from_millis(300),
+        );
+        assert!(slow.is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let fast = output_with_timeout(
+            hidden_command("cmd").args(["/c", "echo ready"]),
+            Duration::from_secs(10),
+        );
+        assert_eq!(fast.unwrap().stdout, b"ready\r\n");
     }
 
     #[test]

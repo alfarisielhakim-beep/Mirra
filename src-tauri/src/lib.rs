@@ -7,7 +7,7 @@ mod tray;
 
 use crate::models::{
     AndroidAppInfo, AppSession, AppSettings, BinaryStatus, DeviceInfo, DeviceTransport,
-    MirrorConfig, RecordingToggleResult, TransferResult, VirtualDisplayPreset,
+    MirrorConfig, RecordingToggleResult, TransferResult,
 };
 use crate::network::{QrPairingManager, QrPairingSession};
 use crate::scrcpy::ScrcpySessionManager;
@@ -18,7 +18,6 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 pub struct AppState {
     pub settings: Arc<Mutex<AppSettings>>,
     pub sessions: ScrcpySessionManager,
-    pub latest_devices: Arc<Mutex<Vec<DeviceInfo>>>,
     pub qr_pairing: QrPairingManager,
 }
 
@@ -35,22 +34,25 @@ fn update_settings(
 ) -> Result<AppSettings, String> {
     config::save_settings(&app, &new_settings)?;
     *state.settings.lock().unwrap() = new_settings.clone();
-    let _ = app.emit("settings-updated", &new_settings);
     Ok(new_settings)
 }
 
 #[tauri::command]
-fn get_binary_status(app: AppHandle, state: State<'_, AppState>) -> BinaryStatus {
+async fn get_binary_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<BinaryStatus, String> {
     let custom_dir = state.settings.lock().unwrap().custom_scrcpy_dir.clone();
     let (adb_path, scrcpy_path, bundled_found) =
         config::resolve_binaries(&app, custom_dir.as_deref());
-    let scrcpy_version = scrcpy::get_scrcpy_version(&scrcpy_path);
-    BinaryStatus {
+    tokio::task::spawn_blocking(move || BinaryStatus {
+        scrcpy_version: scrcpy::get_scrcpy_version(&scrcpy_path),
         adb_path,
         scrcpy_path,
         bundled_found,
-        scrcpy_version,
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -68,7 +70,6 @@ async fn refresh_devices(
         .await
         .map_err(|e| e.to_string())??;
 
-    *state.latest_devices.lock().unwrap() = devices.clone();
     let _ = app.emit("devices-updated", &devices);
     Ok(devices)
 }
@@ -124,11 +125,7 @@ async fn start_app_window(
     device_serial: String,
     device_name: String,
     app_info: AndroidAppInfo,
-    display_preset: VirtualDisplayPreset,
     mirror_config: MirrorConfig,
-    single_dex_window: bool,
-    clean_dex_display: bool,
-    app_compat_mode: bool,
     is_mock: bool,
 ) -> Result<AppSession, String> {
     let custom_dir = state.settings.lock().unwrap().custom_scrcpy_dir.clone();
@@ -141,11 +138,7 @@ async fn start_app_window(
         &device_serial,
         &device_name,
         &app_info,
-        &display_preset,
         &mirror_config,
-        single_dex_window,
-        clean_dex_display,
-        app_compat_mode,
         is_mock,
     )
 }
@@ -169,11 +162,10 @@ fn resize_mirror_session(
     state: State<'_, AppState>,
     session_id: String,
     pointer_x: i32,
-    pointer_y: i32,
 ) {
     state
         .sessions
-        .resize_mirror_session(&app, &session_id, pointer_x, pointer_y);
+        .resize_mirror_session(&app, &session_id, pointer_x);
 }
 
 #[tauri::command]
@@ -422,8 +414,6 @@ fn spawn_device_poller(app: AppHandle) {
                     }
                 }
 
-                let state = app.state::<AppState>();
-                *state.latest_devices.lock().unwrap() = devices.clone();
                 let _ = app.emit("devices-updated", &devices);
             }
 
@@ -435,12 +425,15 @@ fn spawn_device_poller(app: AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        // Must be the first plugin: a second launch only raises the window that may be hidden in the tray.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main_window(app);
+        }))
         .setup(|app| {
             let initial_settings = config::load_settings(app.handle());
             app.manage(AppState {
                 settings: Arc::new(Mutex::new(initial_settings)),
                 sessions: ScrcpySessionManager::default(),
-                latest_devices: Arc::new(Mutex::new(Vec::new())),
                 qr_pairing: QrPairingManager::default(),
             });
             scrcpy::remove_stale_icon_downloads(app.handle());

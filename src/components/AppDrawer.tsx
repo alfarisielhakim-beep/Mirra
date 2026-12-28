@@ -18,12 +18,10 @@ import type {
   AndroidAppInfo,
   DeviceInfo,
   MirrorConfig,
-  VirtualDisplayPreset,
 } from "../types/mirra";
 
 interface AppDrawerProps {
   device: DeviceInfo | null;
-  displayPreset: VirtualDisplayPreset;
   pinnedApps: string[];
   onTogglePin: (packageName: string) => void;
   mirrorConfig: MirrorConfig;
@@ -75,7 +73,6 @@ function curatedAppMark(pkg: string): {
 
 export function AppDrawer({
   device,
-  displayPreset,
   pinnedApps,
   onTogglePin,
   mirrorConfig,
@@ -187,11 +184,7 @@ export function AppDrawer({
         deviceSerial: device.serial,
         deviceName: device.model,
         appInfo,
-        displayPreset,
         mirrorConfig,
-        singleDexWindow: true,
-        cleanDexDisplay: true,
-        appCompatMode: true,
         isMock: device.transport === "mock",
       });
     } catch (e) {
@@ -209,7 +202,7 @@ export function AppDrawer({
           No device selected
         </h3>
         <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-          Select a connected device in the sidebar to launch apps in virtual windows.
+          Select a connected device in the sidebar to launch its apps.
         </p>
       </div>
     );
@@ -315,7 +308,7 @@ export function AppDrawer({
                   className={`absolute top-2.5 right-2.5 p-1 rounded-lg transition-opacity ${
                     isPinned
                       ? "text-indigo-500 opacity-100"
-                      : "text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-zinc-200"
+                      : "text-zinc-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-zinc-200"
                   }`}
                 >
                   {isPinned ? (

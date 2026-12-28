@@ -5,8 +5,21 @@
 ### Changed
 - Resolution presets now target the shorter side of the phone screen, so 1080p on a 1080x2400 phone streams at full resolution instead of 486x1080. DeX Apps windows and recordings follow the same rule.
 - DeX Apps windows now respect **Turn Screen Off** and **Stay Awake**.
+- Starting Mirra a second time brings the running window to the front instead of opening another copy.
+- `scripts/fetch-scrcpy.ps1` downloads the pinned `scrcpy` 5.1 release and checks its SHA-256.
+
+### Removed
+- Unused virtual display settings. DeX Apps already always used the main display.
 
 ### Fixed
+- The Mirror Pill and resize grip hide while the mirror is fullscreen, and no longer pull the window away from a monitor placed above the primary one.
+- The Mirror Pill could fail to appear when `scrcpy` opened its window very quickly.
+- A Wi-Fi phone that stops responding no longer freezes the device list.
+- Sending several files now names every file that failed.
+- An unreadable settings file is kept as `settings.json.bak` instead of being overwritten.
+- A failed app scan shows the error instead of "No matching apps found".
+- Moving a settings slider no longer re-scans devices at every step.
+- Toggles, sliders and inputs have names for screen readers, and the pin button is visible on keyboard focus.
 - MP4 recordings are now closed properly by `scrcpy` instead of being killed after 4 seconds. Failed recordings and screenshots are reported on the pill and in the main window.
 - Launching an app from **DeX Apps** no longer force-stops it first.
 - Closing a demo window now ends its session. With **Minimize to System Tray** off, closing the main window quits Mirra.

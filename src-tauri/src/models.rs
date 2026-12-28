@@ -31,24 +31,8 @@ pub enum QualityPreset {
     Custom,
 }
 
-fn default_true() -> bool {
-    true
-}
-
-fn default_video_codec() -> String {
-    "h264".to_string()
-}
-
-fn default_audio_codec() -> String {
-    "opus".to_string()
-}
-
-fn default_audio_bitrate() -> u32 {
-    192
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct MirrorConfig {
     pub preset: QualityPreset,
     pub max_size: u32,
@@ -58,15 +42,10 @@ pub struct MirrorConfig {
     pub audio_enabled: bool,
     pub stay_awake: bool,
     pub always_on_top: bool,
-    #[serde(default = "default_true")]
     pub borderless: bool,
-    #[serde(default)]
     pub gaming_input: bool,
-    #[serde(default = "default_video_codec")]
     pub video_codec: String,
-    #[serde(default = "default_audio_codec")]
     pub audio_codec: String,
-    #[serde(default = "default_audio_bitrate")]
     pub audio_bit_rate: u32,
 }
 
@@ -83,24 +62,10 @@ impl Default for MirrorConfig {
             always_on_top: false,
             borderless: true,
             gaming_input: false,
-            video_codec: default_video_codec(),
-            audio_codec: default_audio_codec(),
-            audio_bit_rate: default_audio_bitrate(),
+            video_codec: "h264".to_string(),
+            audio_codec: "opus".to_string(),
+            audio_bit_rate: 192,
         }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum VirtualDisplayPreset {
-    Phone,
-    Tablet,
-    Desktop,
-}
-
-impl Default for VirtualDisplayPreset {
-    fn default() -> Self {
-        Self::Desktop
     }
 }
 
@@ -118,22 +83,15 @@ pub struct AppSession {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub theme: String,
     pub mock_mode: bool,
     pub auto_handoff_wifi: bool,
     pub custom_scrcpy_dir: Option<String>,
     pub mirror_defaults: MirrorConfig,
-    pub virtual_display_preset: VirtualDisplayPreset,
     pub pinned_apps: Vec<String>,
     pub minimize_to_tray: bool,
-    #[serde(default = "default_true")]
-    pub single_dex_window: bool,
-    #[serde(default = "default_true")]
-    pub clean_dex_display: bool,
-    #[serde(default = "default_true")]
-    pub app_compat_mode: bool,
 }
 
 impl Default for AppSettings {
@@ -144,12 +102,8 @@ impl Default for AppSettings {
             auto_handoff_wifi: false,
             custom_scrcpy_dir: None,
             mirror_defaults: MirrorConfig::default(),
-            virtual_display_preset: VirtualDisplayPreset::Desktop,
             pinned_apps: Vec::new(),
             minimize_to_tray: true,
-            single_dex_window: true,
-            clean_dex_display: true,
-            app_compat_mode: true,
         }
     }
 }
@@ -175,7 +129,6 @@ pub struct RecordingToggleResult {
 pub struct AndroidAppInfo {
     pub name: String,
     pub package_name: String,
-    pub icon_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -210,6 +210,7 @@ export function WirelessPanel({
             </p>
             <input
               type="text"
+              aria-label="Pairing IP address and port"
               value={pairAddr}
               onChange={(e) => setPairAddr(e.target.value)}
               placeholder="192.168.1.42:37123"
@@ -217,6 +218,7 @@ export function WirelessPanel({
             />
             <input
               type="text"
+              aria-label="Pairing code"
               value={pairCode}
               onChange={(e) => setPairCode(e.target.value)}
               placeholder="6-digit pairing code"
@@ -243,6 +245,7 @@ export function WirelessPanel({
             </p>
             <input
               type="text"
+              aria-label="Device IP address and port"
               value={connectAddr}
               onChange={(e) => setConnectAddr(e.target.value)}
               placeholder="192.168.1.42:5555"

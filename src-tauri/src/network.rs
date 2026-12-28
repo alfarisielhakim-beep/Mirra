@@ -301,3 +301,56 @@ fn run_mdns_pairing_loop(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dns_name(name: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        for label in name.split('.') {
+            out.push(label.len() as u8);
+            out.extend_from_slice(label.as_bytes());
+        }
+        out.push(0);
+        out
+    }
+
+    fn record(name: &[u8], rtype: u8, rdata: &[u8]) -> Vec<u8> {
+        let mut out = name.to_vec();
+        out.extend_from_slice(&[0, rtype, 0, 1, 0, 0, 0, 120, 0, rdata.len() as u8]);
+        out.extend_from_slice(rdata);
+        out
+    }
+
+    #[test]
+    fn reads_pairing_port_and_address() {
+        let mut pkt = vec![0, 0, 0x84, 0, 0, 0, 0, 2, 0, 0, 0, 0];
+        let mut srv = vec![0, 0, 0, 0, 0x91, 0x03];
+        srv.extend(dns_name("Phone.local"));
+        let service = dns_name("ADB_WIFI_Mirra_1._adb-tls-pairing._tcp.local");
+        // Real responders point back to the host name instead of repeating it.
+        let host_offset = 12 + service.len() + 10 + 6;
+        pkt.extend(record(&service, 33, &srv));
+        pkt.extend(record(&[0xC0, host_offset as u8], 1, &[192, 168, 1, 42]));
+
+        let (mut srv_map, mut a_map) = (HashMap::new(), HashMap::new());
+        parse_mdns_records(&pkt, &mut srv_map, &mut a_map);
+        assert_eq!(
+            srv_map.get("adb_wifi_mirra_1._adb-tls-pairing._tcp.local"),
+            Some(&("phone.local".to_string(), 0x9103))
+        );
+        assert_eq!(a_map.get("phone.local"), Some(&Ipv4Addr::new(192, 168, 1, 42)));
+    }
+
+    #[test]
+    fn malformed_packets_do_not_panic() {
+        // The name at offset 12 points to itself.
+        let looping = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xC0, 12, 0, 1];
+        for len in 0..=looping.len() {
+            let (mut srv_map, mut a_map) = (HashMap::new(), HashMap::new());
+            parse_mdns_records(&looping[..len], &mut srv_map, &mut a_map);
+            assert!(srv_map.is_empty() && a_map.is_empty());
+        }
+    }
+}

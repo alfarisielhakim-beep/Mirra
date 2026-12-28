@@ -117,6 +117,7 @@ export function SettingsPanel({
         <div className="flex gap-2">
           <input
             type="text"
+            aria-label="Custom scrcpy and adb folder"
             value={customPath}
             onChange={(e) => setCustomPath(e.target.value)}
             placeholder="Optional: custom folder containing scrcpy.exe & adb.exe"
@@ -182,6 +183,10 @@ function SettingRow({
         </div>
       </div>
       <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={title}
         onClick={onToggle}
         className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer ${
           checked

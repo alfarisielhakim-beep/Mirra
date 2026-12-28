@@ -8,7 +8,7 @@ interface MirrorResizeGripProps {
 export function MirrorResizeGrip({ sessionId }: MirrorResizeGripProps) {
   const draggingRef = useRef(false);
   const rafRef = useRef<number | null>(null);
-  const latestPosRef = useRef<{ x: number; y: number } | null>(null);
+  const latestXRef = useRef<number | null>(null);
 
   useEffect(() => {
     document.documentElement.style.background = "transparent";
@@ -22,9 +22,9 @@ export function MirrorResizeGrip({ sessionId }: MirrorResizeGripProps) {
 
   const flushResize = () => {
     rafRef.current = null;
-    const pos = latestPosRef.current;
-    if (!pos || !sessionId) return;
-    void api.resizeMirrorSession(sessionId, pos.x, pos.y);
+    const x = latestXRef.current;
+    if (x === null || !sessionId) return;
+    void api.resizeMirrorSession(sessionId, x);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -37,10 +37,7 @@ export function MirrorResizeGrip({ sessionId }: MirrorResizeGripProps) {
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current || !sessionId) return;
     const scale = window.devicePixelRatio || 1;
-    latestPosRef.current = {
-      x: Math.round(e.screenX * scale),
-      y: Math.round(e.screenY * scale),
-    };
+    latestXRef.current = Math.round(e.screenX * scale);
     if (rafRef.current === null) {
       rafRef.current = requestAnimationFrame(flushResize);
     }
@@ -52,13 +49,7 @@ export function MirrorResizeGrip({ sessionId }: MirrorResizeGripProps) {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    if (latestPosRef.current && sessionId) {
-      void api.resizeMirrorSession(
-        sessionId,
-        latestPosRef.current.x,
-        latestPosRef.current.y
-      );
-    }
+    flushResize();
   };
 
   return (

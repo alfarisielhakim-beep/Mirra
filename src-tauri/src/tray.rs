@@ -5,6 +5,14 @@ use tauri::{
     AppHandle, Manager,
 };
 
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+}
+
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open Mirra", true, None::<&str>)?;
     let stop_all_item = MenuItem::with_id(app, "stop_all", "Stop All Sessions", true, None::<&str>)?;
@@ -17,13 +25,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("Mirra: Android Control Center")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
-            }
+            "open" => show_main_window(app),
             "stop_all" => {
                 let app = app.clone();
                 std::thread::spawn(move || {
@@ -44,12 +46,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
+                show_main_window(tray.app_handle());
             }
         });
 

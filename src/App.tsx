@@ -42,12 +42,8 @@ const DEFAULT_SETTINGS: AppSettings = {
     audioCodec: "opus",
     audioBitRate: 192,
   },
-  virtualDisplayPreset: "desktop",
   pinnedApps: [],
   minimizeToTray: true,
-  singleDexWindow: true,
-  cleanDexDisplay: true,
-  appCompatMode: true,
 };
 
 export function App() {
@@ -81,7 +77,6 @@ export function App() {
     const unsubs: Array<() => void> = [];
     events.onDevicesUpdated((list) => setDevices(list)).then((u) => unsubs.push(u));
     events.onSessionsUpdated((list) => setSessions(list)).then((u) => unsubs.push(u));
-    events.onSettingsUpdated((s) => setSettings(s)).then((u) => unsubs.push(u));
     events
       .onAutoHandoff((target) => showToast(`Auto-switched to Wi-Fi: ${target}`))
       .then((u) => unsubs.push(u));
@@ -116,9 +111,13 @@ export function App() {
     setSettings(next);
     try {
       await api.updateSettings(next);
-      const list = await api.refreshDevices();
-      setDevices(list);
-      api.getBinaryStatus().then(setBinaryStatus).catch(() => {});
+      const engineChanged = next.customScrcpyDir !== settings.customScrcpyDir;
+      if (engineChanged) {
+        api.getBinaryStatus().then(setBinaryStatus).catch(() => {});
+      }
+      if (engineChanged || next.mockMode !== settings.mockMode) {
+        setDevices(await api.refreshDevices());
+      }
     } catch (e) {
       showToast(String(e));
     }
@@ -262,7 +261,6 @@ export function App() {
             {activeTab === "apps" && (
               <AppDrawer
                 device={selectedDevice}
-                displayPreset={settings.virtualDisplayPreset}
                 pinnedApps={settings.pinnedApps}
                 onTogglePin={(pkg) => {
                   const exists = settings.pinnedApps.includes(pkg);
