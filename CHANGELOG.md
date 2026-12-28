@@ -16,6 +16,7 @@
 - Unused virtual display settings. DeX Apps already always used the main display.
 
 ### Fixed
+- QR pairing no longer stops about two seconds after the code appears. It now waits the full 90 seconds for the phone.
 - The Mirror Pill and resize grip hide while the mirror is fullscreen, and no longer pull the window away from a monitor placed above the primary one.
 - Mirrors and DeX Apps could not start after stopping a recording ("The handle is invalid", os error 6) until Mirra was restarted.
 - The Mirror Pill could fail to appear when `scrcpy` opened its window very quickly.

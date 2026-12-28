@@ -127,7 +127,7 @@ export function App() {
     handleUpdateSettings({ ...settings, mirrorDefaults });
   };
 
-  const handleRefresh = async () => {
+  const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
       const list = await api.refreshDevices();
@@ -135,7 +135,7 @@ export function App() {
     } finally {
       setIsRefreshing(false);
     }
-  };
+  }, []);
 
   const handleStartMirror = async () => {
     if (!selectedDevice) return;

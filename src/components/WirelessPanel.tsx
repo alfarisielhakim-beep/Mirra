@@ -46,24 +46,26 @@ export function WirelessPanel({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    events
-      .onQrPairingStatus((status) => {
-        setQrStatus(status);
-        if (status.state === "connected") {
-          onRefreshDevices();
-          onToast(status.message);
-        }
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
+    const listening = events.onQrPairingStatus((status) => {
+      setQrStatus(status);
+      if (status.state === "connected") {
+        onRefreshDevices();
+        onToast(status.message);
+      }
+    });
 
     return () => {
-      if (unlisten) unlisten();
-      api.cancelQrPairing().catch(() => {});
+      listening.then((unlisten) => unlisten());
     };
   }, [onRefreshDevices, onToast]);
+
+  // Kept apart from the listener: only leaving the tab may cancel a pairing, not a re-render
+  useEffect(
+    () => () => {
+      api.cancelQrPairing().catch(() => {});
+    },
+    []
+  );
 
   const startQr = async () => {
     try {
