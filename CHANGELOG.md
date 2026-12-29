@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.3 (2026-12-30)
 
 ### Added
 - Paste images from the PC on the phone. Copy an image or take a screenshot on the PC, click the mirror window and press Ctrl+V. The image is saved to `Pictures/Mirra` on the phone and stays on its clipboard. Text paste works as before.

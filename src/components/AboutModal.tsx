@@ -38,7 +38,7 @@ export function AboutModal({ open, onClose, binaryStatus }: AboutModalProps) {
             >
               About Mirra
             </h2>
-            <p className="text-zinc-500 dark:text-zinc-400">v0.1.2, Apache License 2.0</p>
+            <p className="text-zinc-500 dark:text-zinc-400">v0.1.3, Apache License 2.0</p>
           </div>
           <button
             type="button"
