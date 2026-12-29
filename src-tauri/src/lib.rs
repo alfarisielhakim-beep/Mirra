@@ -1,5 +1,7 @@
 mod adb;
 mod config;
+#[cfg(windows)]
+mod image_paste;
 mod models;
 mod network;
 mod scrcpy;
@@ -439,6 +441,8 @@ pub fn run() {
             scrcpy::remove_stale_icon_downloads(app.handle());
             tray::setup_tray(app.handle())?;
             spawn_device_poller(app.handle().clone());
+            #[cfg(windows)]
+            image_paste::spawn_watcher(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

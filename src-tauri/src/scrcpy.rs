@@ -85,6 +85,16 @@ impl ScrcpySessionManager {
         list
     }
 
+    /// The phone shown by the `scrcpy` process `pid`.
+    #[cfg(windows)]
+    pub fn device_for_process(&self, pid: u32) -> Option<String> {
+        let guard = self.inner.lock().unwrap();
+        guard
+            .values()
+            .find(|p| p.child.as_ref().is_some_and(|c| c.id() == pid))
+            .map(|p| p.info.device_serial.clone())
+    }
+
     pub fn has_session(&self, session_id: &str) -> bool {
         self.inner.lock().unwrap().contains_key(session_id)
     }

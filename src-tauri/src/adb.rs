@@ -46,7 +46,11 @@ pub fn run_adb_stdout(adb_path: &str, args: &[&str]) -> Result<String, String> {
     text_or_error(output)
 }
 
-fn run_adb_with_timeout(adb_path: &str, args: &[&str], limit: Duration) -> Result<String, String> {
+pub fn run_adb_with_timeout(
+    adb_path: &str,
+    args: &[&str],
+    limit: Duration,
+) -> Result<String, String> {
     text_or_error(output_with_timeout(hidden_command(adb_path).args(args), limit)?)
 }
 

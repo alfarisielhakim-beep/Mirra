@@ -58,6 +58,8 @@ The DeX Apps tab lists the apps on your phone, with their icons where Mirra can 
 
 Drop files on the Mirror tab or choose them from a dialog. APKs are installed on the phone, and everything else goes to `/sdcard/Download`.
 
+To paste an image from the PC, copy it or take a screenshot, click the mirror window, and press Ctrl+V. The phone app has to accept pasted images.
+
 ### Wi-Fi
 
 - **Switch to Wi-Fi** moves a USB connection to Wi-Fi in one click. Auto-handoff can do it whenever you plug in a phone.
